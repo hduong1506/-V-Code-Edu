@@ -74,8 +74,8 @@ def test_dotenv_parser_and_settings():
     d = settings_from_env({})
     assert d.firebase_project_id == "v-code-edu"
     assert d.anthropic_model == "claude-opus-5-5"
-    assert d.gemini_model == "gemini-3.5-flash"
-    assert d.gemini_fallback_models == ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+    assert d.gemini_model == "gemini-3.5-flash-lite"
+    assert d.gemini_fallback_models == ("gemini-3.1-flash-lite", "gemini-3.5-flash")
     assert settings_from_env({"GEMINI_FALLBACK_MODELS": "a, b"}).gemini_fallback_models == ("a", "b")
     assert "https://v-code-edu.web.app" in d.allowed_origins
     assert "https://hduong1506.github.io" in d.allowed_origins

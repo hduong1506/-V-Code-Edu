@@ -15,6 +15,8 @@ import logging
 import time
 from typing import AsyncIterator, Callable, Sequence
 
+import httpx
+
 from backend.ai.providers.base import Chunk, HttpClientHolder, Provider, ProviderError, ProviderRequest, ensure_ok, iter_sse
 
 log = logging.getLogger("vcode.ai.gemini")
@@ -52,6 +54,7 @@ class GeminiProvider(Provider):
         fallback_models: tuple[str, ...] = (),
         *,
         cooldown_seconds: float = 60.0,
+        thinking_level: str = "",
         clock: Callable[[], float] = time.monotonic,
     ):
         super().__init__(model)
@@ -61,6 +64,7 @@ class GeminiProvider(Provider):
         self.http = http
         self.fallback_models = tuple(m for m in fallback_models if m and m != model)
         self.cooldown_seconds = max(5.0, float(cooldown_seconds))
+        self.thinking_level = (thinking_level or "").strip().lower()
         self._clock = clock
         self._next_key_idx = 0
         self._model_cooldown: dict[tuple[int, str], float] = {}
@@ -74,10 +78,13 @@ class GeminiProvider(Provider):
             {"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
             for m in request.messages
         ]
+        gen: dict = {"temperature": request.temperature, "maxOutputTokens": request.max_tokens}
+        if self.thinking_level in ("minimal", "low", "medium", "high"):
+            gen["thinkingConfig"] = {"thinkingLevel": self.thinking_level}
         return {
             "systemInstruction": {"parts": [{"text": request.system}]},
             "contents": contents,
-            "generationConfig": {"temperature": request.temperature, "maxOutputTokens": request.max_tokens},
+            "generationConfig": gen,
         }
 
     def _ordered_key_indices(self, model: str) -> list[int]:
@@ -120,6 +127,7 @@ class GeminiProvider(Provider):
         for model_idx, model in enumerate(models):
             key_indices = self._ordered_key_indices(model)
             model_statuses: set[int | None] = set()
+            server_err_count = 0
             for pos, key_idx in enumerate(key_indices):
                 api_key = self.api_keys[key_idx]
                 started = False
@@ -130,6 +138,13 @@ class GeminiProvider(Provider):
                             self._next_key_idx = (key_idx + 1) % len(self.api_keys)
                         yield chunk
                     return
+                except (TimeoutError, httpx.TimeoutException) as exc:
+                    if started:
+                        raise
+                    last_err = ProviderError(f"{self.label} ({model}) phản hồi quá lâu (timeout).", status=503)
+                    model_statuses.add(503)
+                    log.warning("Gemini model %s bị timeout trước chữ đầu tiên → chuyển sang model dự phòng.", model)
+                    break  # Timeout là do model quá tải/chậm → đổi model ngay thay vì thử thêm nhiều key
                 except ProviderError as err:
                     if started:
                         raise
@@ -147,6 +162,12 @@ class GeminiProvider(Provider):
                         break  # Đổi model ngay, không cần thử thêm key trên model 404
                     if err.status in _KEY_ROTATE_STATUS:
                         self._mark_cooldown(key_idx, model, err.status)
+                        if err.status in (500, 503):
+                            server_err_count += 1
+                            # Lỗi 500/503 thường là quá tải toàn model → chỉ thử tối đa 2 key rồi đổi model ngay cho nhanh
+                            if server_err_count >= 2 and model_idx < len(models) - 1:
+                                log.warning("Gemini model %s quá tải (%s x2) → chuyển nhanh sang model dự phòng.", model, err.status)
+                                break
                         has_more_keys = pos < len(key_indices) - 1
                         if has_more_keys:
                             log.warning(

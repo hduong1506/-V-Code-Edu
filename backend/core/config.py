@@ -147,14 +147,15 @@ class Settings:
     ai_max_output_tokens: int = 2048
     ai_temperature: float = 0.4
     ai_connect_timeout: float = 10.0
-    ai_read_timeout: float = 60.0
+    ai_read_timeout: float = 25.0
     ai_total_timeout: float = 120.0
 
     gemini_api_key: str = ""
     gemini_api_keys: tuple[str, ...] = ()
     gemini_key_cooldown: float = 60.0
-    gemini_model: str = "gemini-3.5-flash"
-    gemini_fallback_models: tuple[str, ...] = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_models: tuple[str, ...] = ("gemini-3.1-flash-lite", "gemini-3.5-flash")
+    gemini_thinking_level: str = ""
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
 
     openai_api_key: str = ""
@@ -208,6 +209,7 @@ def settings_from_env(env: Mapping[str, str] | None = None) -> Settings:
         gemini_key_cooldown=max(5.0, _float(e.get("GEMINI_KEY_COOLDOWN"), defaults.gemini_key_cooldown)),
         gemini_model=(e.get("GEMINI_MODEL") or defaults.gemini_model).strip(),
         gemini_fallback_models=_list(e.get("GEMINI_FALLBACK_MODELS"), defaults.gemini_fallback_models),
+        gemini_thinking_level=(e.get("GEMINI_THINKING_LEVEL") or defaults.gemini_thinking_level).strip().lower(),
         gemini_base_url=(e.get("GEMINI_BASE_URL") or defaults.gemini_base_url).strip().rstrip("/"),
         openai_api_key=(e.get("OPENAI_API_KEY") or "").strip(),
         openai_model=(e.get("OPENAI_MODEL") or defaults.openai_model).strip(),

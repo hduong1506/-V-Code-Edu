@@ -205,6 +205,40 @@ def test_gemini_ignores_thought_only_chunks_and_retries_empty_response():
     assert chunks[0].model == "lite"
 
 
+def test_gemini_falls_back_fast_on_timeout_and_503():
+    calls = []
+
+    def handler_timeout(request: httpx.Request):
+        model = request.url.path.rsplit("/", 1)[-1].split(":")[0]
+        calls.append(model)
+        if model == "slow":
+            raise httpx.ReadTimeout("timed out")
+        return httpx.Response(200, content=sse_body([
+            (None, {"candidates": [{"content": {"parts": [{"text": "fast"}]}, "finishReason": "STOP"}]}),
+        ]), headers={"content-type": "text/event-stream"})
+
+    p = GeminiProvider(["K1", "K2", "K3", "K4"], "slow", "https://g.test/v1beta", holder(handler_timeout), ("fast",))
+    chunks = asyncio.run(collect(p))
+    assert "".join(c.text for c in chunks) == "fast"
+    assert calls == ["slow", "fast"]  # Timeout đổi model ngay, không lặp 4 key
+
+    calls503 = []
+
+    def handler_503(request: httpx.Request):
+        model = request.url.path.rsplit("/", 1)[-1].split(":")[0]
+        calls503.append(model)
+        if model == "overloaded":
+            return httpx.Response(503, json={"error": {"code": 503, "message": "Overloaded"}})
+        return httpx.Response(200, content=sse_body([
+            (None, {"candidates": [{"content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}]}),
+        ]), headers={"content-type": "text/event-stream"})
+
+    p2 = GeminiProvider(["K1", "K2", "K3", "K4", "K5"], "overloaded", "https://g.test/v1beta", holder(handler_503), ("fast",))
+    chunks2 = asyncio.run(collect(p2))
+    assert "".join(c.text for c in chunks2) == "ok"
+    assert calls503 == ["overloaded", "overloaded", "fast"]  # 503 chỉ thử tối đa 2 key rồi đổi model ngay
+
+
 def test_openai_wire_format():
     seen = {}
 
