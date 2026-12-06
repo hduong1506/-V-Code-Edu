@@ -338,10 +338,10 @@ export async function changePassword(currentPassword, newPassword) {
 }
 
 /** Fresh Firebase ID token for backend calls (null when signed out / offline without token). */
-export async function getIdToken() {
+export async function getIdToken(forceRefresh = false) {
   if (!fb?.auth?.currentUser) return null;
   try {
-    return await fb.auth.currentUser.getIdToken();
+    return await fb.auth.currentUser.getIdToken(Boolean(forceRefresh));
   } catch (err) {
     if (err?.code === 'auth/user-token-expired' || err?.code === 'auth/user-disabled') {
       bus.emit('auth:error', firebaseErrorMessage(err));

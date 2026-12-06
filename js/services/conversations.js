@@ -40,6 +40,8 @@ export async function createConversation({ mode = 'tutor', title = 'Cuộc trò 
 }
 
 export async function saveConversation(c, { sync = true } = {}) {
+  const existing = await idb.get('conversations', c.id);
+  if (existing?.deleted && !c.deleted) return null;
   c.updatedAt = Date.now();
   await idb.put('conversations', c);
   notify();
@@ -88,7 +90,7 @@ function toCloud(c) {
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     messages: c.messages.slice(-MAX_CLOUD_MESSAGES).map((m) => ({
-      id: m.id, role: m.role, content: String(m.content || '').slice(0, MAX_CLOUD_CHARS), createdAt: m.createdAt || 0,
+      id: m.id || uid('m'), role: m.role, content: String(m.content || '').slice(0, MAX_CLOUD_CHARS), createdAt: m.createdAt || 0,
       provider: m.provider || null, model: m.model || null, error: m.error ? String(m.error).slice(0, 500) : null,
     })),
   };

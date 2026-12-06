@@ -63,8 +63,27 @@ def test_all_providers_fail_returns_json_503_and_no_quota_used(build_client):
     client = build_client([FakeProvider("gemini", fail_before=True), FakeProvider("openai", fail_before=True)])
     r = client.post("/api/ai/chat", json=user_msg())
     assert r.status_code == 503
-    assert r.json()["detail"]["code"] == "provider_error"
+    detail = r.json()["detail"]
+    assert detail["code"] == "provider_error"
+    assert "gemini" in detail["message"].lower() and "openai" in detail["message"].lower()
     assert client.get("/api/ai/usage").json()["used"] == 0
+
+
+def test_empty_stream_falls_through_without_using_quota(build_client):
+    class EmptyProvider(FakeProvider):
+        async def stream(self, request):
+            self.calls.append(request)
+            if False:
+                yield  # pragma: no cover
+
+    empty = EmptyProvider("gemini")
+    good = FakeProvider("openai", chunks=["OK"])
+    client = build_client([empty, good])
+    r = client.post("/api/ai/chat", json=user_msg())
+    assert r.status_code == 200
+    events = parse_sse(r.text)
+    assert events[0][1]["provider"] == "openai"
+    assert client.get("/api/ai/usage").json()["used"] == 1
 
 
 def test_error_after_stream_started_emits_error_event(build_client):

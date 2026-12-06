@@ -98,6 +98,113 @@ def test_gemini_does_not_fall_back_on_auth_error_and_reports_last_error():
     assert e.value.status == 503 and calls == ["main", "lite"]
 
 
+def test_gemini_rotates_keys_on_429_and_round_robins():
+    now = [100.0]
+    seen_keys = []
+
+    def handler(request: httpx.Request):
+        key = request.headers["x-goog-api-key"]
+        seen_keys.append(key)
+        if key == "K1" and now[0] < 150.0:
+            return httpx.Response(429, json={"error": {"code": 429, "message": "Resource exhausted"}})
+        return httpx.Response(200, content=sse_body([
+            (None, {"candidates": [{"content": {"parts": [{"text": f"ok-{key}"}]}, "finishReason": "STOP"}]}),
+        ]), headers={"content-type": "text/event-stream"})
+
+    p = GeminiProvider(["K1", "K2", "K3"], "main", "https://g.test/v1beta", holder(handler), cooldown_seconds=60.0, clock=lambda: now[0])
+    # Lần 1: K1 dính 429 → tự chuyển sang K2
+    chunks1 = asyncio.run(collect(p))
+    assert "".join(c.text for c in chunks1) == "ok-K2"
+    assert seen_keys == ["K1", "K2"]
+    # Lần 2: xoay vòng sang K3 (bỏ qua K1 đang cooldown)
+    chunks2 = asyncio.run(collect(p))
+    assert "".join(c.text for c in chunks2) == "ok-K3"
+    assert seen_keys == ["K1", "K2", "K3"]
+    # Lần 3: vẫn trong thời gian cooldown của K1 → bỏ qua K1, dùng K2
+    chunks3 = asyncio.run(collect(p))
+    assert "".join(c.text for c in chunks3) == "ok-K2"
+    assert seen_keys == ["K1", "K2", "K3", "K2"]
+    # Sau khi hết cooldown (>160s), K1 có thể dùng lại
+    now[0] = 200.0
+    p._next_key_idx = 0
+    chunks4 = asyncio.run(collect(p))
+    assert "".join(c.text for c in chunks4) == "ok-K1"
+
+
+def test_gemini_rotates_keys_on_403_and_falls_back_model_when_all_keys_hit_429():
+    calls = []
+
+    def handler_403(request: httpx.Request):
+        key = request.headers["x-goog-api-key"]
+        calls.append(key)
+        if key == "BAD-KEY":
+            return httpx.Response(403, json={"error": {"code": 403, "message": "API key not valid"}})
+        return httpx.Response(200, content=sse_body([
+            (None, {"candidates": [{"content": {"parts": [{"text": "OK"}]}, "finishReason": "STOP"}]}),
+        ]), headers={"content-type": "text/event-stream"})
+
+    p = GeminiProvider(["BAD-KEY", "GOOD-KEY"], "main", "https://g.test/v1beta", holder(handler_403), ("lite",))
+    chunks = asyncio.run(collect(p))
+    assert "".join(c.text for c in chunks) == "OK"
+    assert calls == ["BAD-KEY", "GOOD-KEY"]
+
+    # Khi tất cả key đều hết quota 429 trên model chính → chuyển sang model dự phòng "lite"
+    model_calls = []
+
+    def handler_all_429(request: httpx.Request):
+        model = request.url.path.rsplit("/", 1)[-1].split(":")[0]
+        key = request.headers["x-goog-api-key"]
+        model_calls.append((model, key))
+        if model == "main":
+            return httpx.Response(429, json={"error": {"code": 429, "message": "Quota exceeded"}})
+        return httpx.Response(200, content=sse_body([
+            (None, {"candidates": [{"content": {"parts": [{"text": "from-lite"}]}, "finishReason": "STOP"}]}),
+        ]), headers={"content-type": "text/event-stream"})
+
+    p2 = GeminiProvider(["K1", "K2"], "main", "https://g.test/v1beta", holder(handler_all_429), ("lite",))
+    chunks2 = asyncio.run(collect(p2))
+    assert "".join(c.text for c in chunks2) == "from-lite"
+    assert chunks2[0].model == "lite"
+    assert model_calls == [("main", "K1"), ("main", "K2"), ("lite", "K1")]
+
+
+def test_gemini_fails_fast_on_location_unsupported():
+    calls = []
+
+    def handler(request: httpx.Request):
+        calls.append(request.headers["x-goog-api-key"])
+        return httpx.Response(400, json={"error": {"code": 400, "message": "User location is not supported for the API use."}})
+
+    p = GeminiProvider(["K1", "K2", "K3", "K4", "K5"], "main", "https://g.test/v1beta", holder(handler), ("lite",))
+    with pytest.raises(ProviderError) as exc:
+        asyncio.run(collect(p))
+    assert exc.value.status == 400
+    assert "oregon" in str(exc.value).lower()
+    assert len(calls) == 1  # Không thử lãng phí thêm 4 key khác trên cùng IP bị chặn
+
+
+def test_gemini_ignores_thought_only_chunks_and_retries_empty_response():
+    def handler(request: httpx.Request):
+        model = request.url.path.rsplit("/", 1)[-1].split(":")[0]
+        if model == "main":
+            # Chỉ có thought, không có text thật
+            return httpx.Response(200, content=sse_body([
+                (None, {"candidates": [{"content": {"parts": [{"text": "suy nghĩ...", "thought": True}]}, "finishReason": "MAX_TOKENS"}],
+                        "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 50, "totalTokenCount": 60}}),
+            ]), headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, content=sse_body([
+            (None, {"candidates": [{"content": {"parts": [{"text": "suy nghĩ...", "thought": True}]}}],
+                    "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7}}),
+            (None, {"candidates": [{"content": {"parts": [{"text": "Câu trả lời"}]}, "finishReason": "STOP"}],
+                    "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 10, "totalTokenCount": 15}}),
+        ]), headers={"content-type": "text/event-stream"})
+
+    p = GeminiProvider("K1", "main", "https://g.test/v1beta", holder(handler), ("lite",))
+    chunks = asyncio.run(collect(p))
+    assert "".join(c.text for c in chunks) == "Câu trả lời"
+    assert chunks[0].model == "lite"
+
+
 def test_openai_wire_format():
     seen = {}
 

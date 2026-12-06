@@ -160,10 +160,16 @@ class AIService:
                 errors.append(first[1])
                 log.warning("AI provider %s failed before first token (req=%s): %s", provider.id, request_id, first[1].message)
                 continue
+            if first[0] == "end":
+                err = RunError("provider_error", f"{provider.label} không trả về nội dung.")
+                errors.append(err)
+                log.warning("AI provider %s returned empty stream (req=%s)", provider.id, request_id)
+                continue
             new_used = await run_in_threadpool(self.quota.increment, subject)
             remaining = max(0, limit - new_used)
-            log.info("AI chat started req=%s provider=%s mode=%s subject=%s", request_id, provider.id, payload.mode, principal.kind)
-            meta = {"provider": provider.id, "model": provider.model, "mode": payload.mode, "request_id": request_id}
+            actual_model = first[1].model if isinstance(first[1], Chunk) and first[1].model else provider.model
+            log.info("AI chat started req=%s provider=%s model=%s mode=%s subject=%s", request_id, provider.id, actual_model, payload.mode, principal.kind)
+            meta = {"provider": provider.id, "model": actual_model, "mode": payload.mode, "request_id": request_id}
             return StreamingResponse(
                 self._stream(run, first, meta, remaining, started_at),
                 media_type="text/event-stream; charset=utf-8",
@@ -172,11 +178,15 @@ class AIService:
 
         self.limiter.release(subject)
         all_timeouts = bool(errors) and all(e.code == "timeout" for e in errors)
-        last = errors[-1].message if errors else "Không rõ nguyên nhân."
+        if errors:
+            unique_msgs = list(dict.fromkeys(e.message for e in errors if e.message))
+            summary = " | ".join(unique_msgs) if unique_msgs else "Không rõ nguyên nhân."
+        else:
+            summary = "Không rõ nguyên nhân."
         raise ApiError(
             503,
             "timeout" if all_timeouts else "provider_error",
-            f"Không nhận được phản hồi từ dịch vụ AI. {last}",
+            f"Không nhận được phản hồi từ dịch vụ AI. {summary}",
         )
 
     async def _stream(self, run: ProviderRun, first: tuple, meta: dict, remaining: int, started_at: float):

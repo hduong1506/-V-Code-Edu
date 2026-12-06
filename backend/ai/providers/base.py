@@ -16,6 +16,7 @@ class Chunk:
     text: str = ""
     finish_reason: str | None = None
     usage: dict | None = None
+    model: str | None = None
 
 
 @dataclass

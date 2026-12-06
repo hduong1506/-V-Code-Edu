@@ -119,12 +119,12 @@ export function debounce(fn, ms = 200) {
   return wrapped;
 }
 
-/** Throttle helper (leading + trailing). */
+/** Throttle helper (leading + trailing) with .cancel(). */
 export function throttle(fn, ms = 200) {
   let last = 0;
   let timer = null;
   let pendingArgs = null;
-  return (...args) => {
+  const wrapped = (...args) => {
     const now = Date.now();
     const remaining = ms - (now - last);
     if (remaining <= 0) {
@@ -136,11 +136,19 @@ export function throttle(fn, ms = 200) {
         timer = setTimeout(() => {
           last = Date.now();
           timer = null;
-          fn(...pendingArgs);
+          const a = pendingArgs;
+          pendingArgs = null;
+          if (a) fn(...a);
         }, remaining);
       }
     }
   };
+  wrapped.cancel = () => {
+    clearTimeout(timer);
+    timer = null;
+    pendingArgs = null;
+  };
+  return wrapped;
 }
 
 /** Unique-ish id. */

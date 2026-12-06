@@ -15,16 +15,17 @@ export function createAIDrawer({ signal, getContext }) {
     if (!drawer) {
       const { createChat } = await import('./chat.js');
       const body = h('div', { class: 'ai-drawer__body' });
+      const fullLink = h('a', { class: 'btn btn--ghost btn--sm', href: '#/ai', title: 'Mở trang trợ lý AI' }, icon('maximize'));
       drawer = h('aside', { class: 'ai-drawer', 'aria-label': 'Trợ lý AI V-Mentor' },
         h('div', { class: 'ai-drawer__head' },
           h('span', { class: 'badge badge--ai' }, icon('sparkles'), 'V-Mentor'),
           h('strong', { class: 'grow' }, 'Hỏi trợ lý AI'),
-          h('a', { class: 'btn btn--ghost btn--sm', href: '#/ai', title: 'Mở trang trợ lý AI' }, icon('maximize')),
+          fullLink,
           h('button', { class: 'btn btn--ghost btn--icon btn--sm', type: 'button', 'aria-label': 'Đóng', onClick: () => close() }, icon('x'))),
         body);
       document.body.appendChild(drawer);
       await ensureAiCss();
-      chat = createChat(body, { compact: true, mode: 'tutor', context: getContext() });
+      chat = createChat(body, { compact: true, mode: 'tutor', context: getContext(), onConversation: (id) => { fullLink.href = `#/ai/${id}`; } });
       signal.addEventListener('abort', () => { chat?.destroy(); drawer?.remove(); });
     }
     chat.setContext(getContext());

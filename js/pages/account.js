@@ -4,7 +4,8 @@ import { icon } from '../components/icons.js';
 import { appState, bus } from '../core/store.js';
 import { toast, confirmDialog, downloadFile } from '../core/ui.js';
 import { setTheme, getThemePreference } from '../core/theme.js';
-import { getApiBase, setApiBase, PYODIDE_BASE, KATEX_BASE } from '../config.js';
+import { getApiBase, setApiBase, normalizeApiBase, PYODIDE_BASE, KATEX_BASE } from '../config.js';
+import { clearProvidersCache } from '../services/ai-client.js';
 import { refreshBackendStatus } from '../core/net.js';
 import { firestore, changePassword, resetPassword, logout, hasPasswordProvider } from '../services/auth.js';
 import { firebaseErrorMessage } from '../services/firebase.js';
@@ -146,8 +147,16 @@ export default {
         section('Giao diện', 'Áp dụng cho toàn bộ nền tảng, kể cả trình soạn thảo, trợ lý AI và Lăng kính thuật toán.', themeSeg),
         section('Máy chủ V-Code (AI & dịch vụ)', 'Mặc định dùng máy chủ cùng địa chỉ trang hoặc localhost:8000. Phòng máy có thể trỏ tới máy chủ trong mạng LAN (ví dụ http://192.168.1.10:8000) để dùng AI cục bộ không cần Internet.',
           h('div', { class: 'cluster cluster--sm' }, h('div', { class: 'grow', style: 'min-width:220px' }, api),
-            h('button', { class: 'btn btn--primary', type: 'button', onClick: async () => { setApiBase(api.value.trim() || null); await refreshBackendStatus(); toast('Đã lưu địa chỉ máy chủ.', { type: 'success' }); } }, 'Lưu & kiểm tra'),
-            h('button', { class: 'btn btn--ghost', type: 'button', onClick: async () => { setApiBase(null); api.value = getApiBase(); await refreshBackendStatus(); } }, 'Mặc định')),
+            h('button', { class: 'btn btn--primary', type: 'button', onClick: async () => {
+              const raw = api.value.trim();
+              if (raw && !normalizeApiBase(raw)) { toast('Địa chỉ máy chủ không hợp lệ (ví dụ: https://vcode-edu.onrender.com).', { type: 'warning' }); return; }
+              setApiBase(raw || null);
+              api.value = getApiBase();
+              clearProvidersCache();
+              await refreshBackendStatus();
+              toast('Đã lưu địa chỉ máy chủ.', { type: 'success' });
+            } }, 'Lưu & kiểm tra'),
+            h('button', { class: 'btn btn--ghost', type: 'button', onClick: async () => { setApiBase(null); api.value = getApiBase(); clearProvidersCache(); await refreshBackendStatus(); } }, 'Mặc định')),
           status),
         section('AI trên trình duyệt (tùy chọn)', null, localBox),
       ];

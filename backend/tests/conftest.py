@@ -10,8 +10,10 @@ from pathlib import Path
 # Phải đặt TRƯỚC khi import backend.main (module tạo app mặc định lúc import).
 _SESSION_DIR = Path(tempfile.mkdtemp(prefix="vcode_tests_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(_SESSION_DIR / 'import_default.db').as_posix()}"
-for _key in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+for _key in ("GEMINI_API_KEY", "GEMINI_API_KEYS", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
     os.environ[_key] = ""
+for _i in range(1, 15):
+    os.environ.pop(f"GEMINI_API_KEY_{_i}", None)
 os.environ["OLLAMA_ENABLED"] = "0"
 
 import pytest  # noqa: E402

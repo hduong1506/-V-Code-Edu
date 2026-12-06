@@ -5,7 +5,7 @@ import { markdown, enhanceMarkdown } from './markdown.js';
 import { toast, copyText } from '../core/ui.js';
 import { appState, bus } from '../core/store.js';
 import { AI_MODES, modeById, localSystemPrompt } from '../services/ai-modes.js';
-import { streamChat, fetchProviders, AIError } from '../services/ai-client.js';
+import { streamChat, fetchProviders, prepareLocalMessages, AIError } from '../services/ai-client.js';
 import { isWebGPUAvailable, onLocalStatus, streamLocal, localStatus, loadLocalModel, wasDownloaded } from '../services/local-ai.js';
 import { createConversation, getConversation, saveConversation, deriveTitle } from '../services/conversations.js';
 
@@ -64,21 +64,40 @@ export function createChat(container, opts = {}) {
 
   // ---------- header ----------
   const modeSelect = h('select', { class: 'select select--sm chat-select', 'aria-label': 'Chế độ trợ lý' }, AI_MODES.map((m) => h('option', { value: m.id }, m.label)));
-  const providerSelect = h('select', { class: 'select select--sm chat-select', 'aria-label': 'Nguồn AI' }, PROVIDER_CHOICES.map((p) => h('option', { value: p.id, title: p.hint }, p.label)));
+  const providerSelect = h('select', { class: 'select select--sm chat-select', 'aria-label': 'Nguồn AI' });
   modeSelect.value = mode;
-  providerSelect.value = provider;
   const statusEl = h('span', { class: 'chat-status', role: 'status' });
   const modeLabel = h('span', { class: 'chat-title__mode' });
+
+  function syncProviderOptions() {
+    const backend = appState.get().backend;
+    const avail = (backend?.providers || []).filter((p) => p?.available && p?.id);
+    const nodes = PROVIDER_CHOICES.map((p) => h('option', { value: p.id, title: p.hint }, p.label));
+    if (avail.length) {
+      nodes.push(h('optgroup', { label: 'Nhà cung cấp trên máy chủ' },
+        avail.map((p) => h('option', { value: p.id, title: p.model ? `${p.label || p.id} (${p.model})` : (p.label || p.id) }, p.label || p.id))));
+    }
+    mount(providerSelect, nodes);
+    const validIds = new Set([...PROVIDER_CHOICES.map((p) => p.id), ...avail.map((p) => p.id)]);
+    if (!validIds.has(provider)) {
+      if (backend?.reachable) { provider = 'auto'; setProviderChoice('auto'); }
+      else providerSelect.appendChild(h('option', { value: provider }, provider));
+    }
+    providerSelect.value = provider;
+    const chosen = PROVIDER_CHOICES.find((p) => p.id === provider) || avail.find((p) => p.id === provider);
+    providerSelect.title = chosen?.hint || chosen?.label || '';
+  }
+  syncProviderOptions();
 
   modeSelect.addEventListener('change', () => setMode(modeSelect.value, { persist: true }));
   providerSelect.addEventListener('change', () => {
     provider = providerSelect.value;
     setProviderChoice(provider);
-    providerSelect.title = PROVIDER_CHOICES.find((p) => p.id === provider)?.hint || '';
+    const chosen = PROVIDER_CHOICES.find((p) => p.id === provider);
+    providerSelect.title = chosen?.hint || providerSelect.selectedOptions?.[0]?.title || '';
     updateStatus();
     if (provider === 'browser') maybeOfferLocalDownload();
   });
-  providerSelect.title = PROVIDER_CHOICES.find((p) => p.id === provider)?.hint || '';
 
   const header = h('div', { class: 'chat-header' },
     opts.headerStart || null,
@@ -185,7 +204,14 @@ export function createChat(container, opts = {}) {
       const avail = (backend.providers || []).filter((p) => p.available);
       const cloud = avail.filter((p) => p.kind === 'cloud');
       const local = avail.filter((p) => p.kind === 'local');
-      if (provider === 'local') { ic = 'database'; text = local.length ? `Máy chủ cục bộ: ${local[0].id}` : 'Máy chủ chưa cấu hình AI cục bộ'; cls = local.length ? 'is-ok' : 'is-bad'; }
+      const specific = (backend.providers || []).find((p) => p.id === provider);
+      if (specific) {
+        ic = specific.kind === 'local' ? 'database' : 'cloud';
+        const ok = specific.available && (specific.kind === 'local' || online);
+        text = ok ? `${specific.label || specific.id}${specific.model ? ` · ${specific.model}` : ''}` : (!online && specific.kind !== 'local' ? 'Ngoại tuyến' : `${specific.label || specific.id} chưa cấu hình`);
+        cls = ok ? 'is-ok' : 'is-bad';
+        if (!online && specific.kind !== 'local') ic = 'cloud-off';
+      } else if (provider === 'local') { ic = 'database'; text = local.length ? `Máy chủ cục bộ: ${local[0].id}` : 'Máy chủ chưa cấu hình AI cục bộ'; cls = local.length ? 'is-ok' : 'is-bad'; }
       else if (provider === 'cloud') { text = cloud.length && online ? `Đám mây: ${cloud.map((p) => p.id).join(', ')}` : online ? 'Máy chủ chưa cấu hình AI đám mây' : 'Ngoại tuyến'; cls = cloud.length && online ? 'is-ok' : 'is-bad'; if (!online) ic = 'cloud-off'; }
       else { text = avail.length ? `Sẵn sàng · ${avail.map((p) => p.id).join(', ')}` : 'Máy chủ chưa cấu hình nhà cung cấp AI'; cls = avail.length ? 'is-ok' : 'is-bad'; }
     }
@@ -193,12 +219,17 @@ export function createChat(container, opts = {}) {
     statusEl.title = text;
     mount(statusEl, h('span', { class: `chat-status__dot ${cls}` }), icon(ic), h('span', { class: 'truncate' }, text));
   }
-  appState.subscribe((s, p) => { if (s.backend !== p.backend || s.online !== p.online) updateStatus(); }, { signal });
+  appState.subscribe((s, p) => {
+    if (s.backend !== p.backend) syncProviderOptions();
+    if (s.backend !== p.backend || s.online !== p.online) updateStatus();
+  }, { signal });
   const offLocal = onLocalStatus(() => updateStatus());
   signal.addEventListener('abort', offLocal);
   fetchProviders().then((d) => {
-    appState.set({ backend: { ...appState.get().backend, reachable: true, providers: d.providers || [] } });
-  }).catch(() => {}).finally(updateStatus);
+    appState.set({ backend: { ...appState.get().backend, reachable: true, providers: d.providers || [], missing: false } });
+  }).catch((err) => {
+    appState.set({ backend: { ...appState.get().backend, reachable: false, providers: [], missing: err?.code === 'no_backend' } });
+  }).finally(() => { syncProviderOptions(); updateStatus(); });
 
   async function maybeOfferLocalDownload() {
     if (!isWebGPUAvailable()) { toast('Trình duyệt này chưa hỗ trợ WebGPU nên không chạy được AI trên máy. Hãy dùng Chrome/Edge mới trên máy tính.', { type: 'warning', duration: 7000 }); return; }
@@ -344,7 +375,7 @@ export function createChat(container, opts = {}) {
         assistantMsg.provider = 'browser';
         paint();
         const system = localSystemPrompt(mode, context);
-        for await (const chunk of streamLocal({ messages: history.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content })), system, signal: myStream.signal })) {
+        for await (const chunk of streamLocal({ messages: prepareLocalMessages(history), system, signal: myStream.signal })) {
           assistantMsg.content += chunk;
           paint();
         }
@@ -422,13 +453,18 @@ export function createChat(container, opts = {}) {
     await generate(last);
   }
 
+  let loadSeq = 0;
   async function load(id) {
+    const seq = ++loadSeq;
     streaming?.abort();
-    conversation = id ? await getConversation(id) : null;
+    const conv = id ? await getConversation(id) : null;
+    if (seq !== loadSeq || signal.aborted) return false;
+    conversation = conv;
     if (conversation?.mode) { mode = modeById(conversation.mode).id; modeSelect.value = mode; }
     modeLabel.textContent = modeById(mode).label;
     stickToBottom = true;
     renderAll();
+    return true;
   }
 
   bus.on('conversations:change', async () => {
@@ -438,15 +474,15 @@ export function createChat(container, opts = {}) {
   modeLabel.textContent = modeById(mode).label;
   renderContext();
   updateStatus();
-  load(opts.conversationId).then(() => { if (opts.initialPrompt) send(opts.initialPrompt); });
+  load(opts.conversationId).then((ok) => { if (ok && opts.initialPrompt) send(opts.initialPrompt); });
 
   return {
     load,
     send,
-    newConversation() { streaming?.abort(); conversation = null; renderAll(); input.focus(); },
+    newConversation() { loadSeq += 1; streaming?.abort(); conversation = null; renderAll(); input.focus(); },
     setContext(ctx) { context = ctx; renderContext(); },
     setMode(m) { setMode(m); },
     focus() { input.focus(); },
-    destroy() { streaming?.abort(); ac.abort(); },
+    destroy() { loadSeq += 1; streaming?.abort(); ac.abort(); },
   };
 }

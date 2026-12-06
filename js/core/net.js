@@ -1,15 +1,16 @@
 // V-Code Edu — online/offline detection + backend reachability.
 import { appState, bus } from './store.js';
-import { getApiBase } from '../config.js';
+import { getApiBase, isLocalApiHost } from '../config.js';
 
 let probeTimer = null;
 
 async function probeBackend() {
-  if (!getApiBase()) {
+  const base = getApiBase();
+  if (!base) {
     appState.set({ backend: { reachable: false, checkedAt: Date.now(), providers: [], missing: true } });
     return false;
   }
-  if (!navigator.onLine && !/^(localhost|127\.|192\.168\.|10\.)/.test(new URL(getApiBase()).hostname)) {
+  if (!navigator.onLine && !isLocalApiHost(base)) {
     appState.set({ backend: { ...appState.get().backend, reachable: false, checkedAt: Date.now() } });
     return false;
   }

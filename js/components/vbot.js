@@ -7,7 +7,7 @@
 //   open in the current editor as context. Offline: uses the in-browser model when it is loaded, otherwise
 //   says so honestly — never a canned answer.
 // • On the /ai page a click focuses the main chat composer instead of opening a second chat.
-import { h, s, mount } from '../core/dom.js';
+import { h, s, mount, uid } from '../core/dom.js';
 import { icon } from './icons.js';
 import { appState, bus } from '../core/store.js';
 import { navigate } from '../core/router.js';
@@ -217,7 +217,7 @@ export function initVBot() {
   }
 
   async function buildPanel() {
-    const [{ AI_MODES, modeById, localSystemPrompt }, { streamChat, AIError }, conv, md, local] = await Promise.all([
+    const [{ AI_MODES, modeById, localSystemPrompt }, { streamChat, prepareLocalMessages, AIError }, conv, md, local] = await Promise.all([
       import('../services/ai-modes.js'), import('../services/ai-client.js'), import('../services/conversations.js'),
       import('./markdown.js'), import('../services/local-ai.js'),
     ]);
@@ -318,9 +318,9 @@ export function initVBot() {
       input.style.height = 'auto';
       if (!conversation) conversation = await conv.createConversation({ mode });
       conversation.mode = mode;
-      conversation.messages.push({ role: 'user', content: q, createdAt: Date.now() });
+      conversation.messages.push({ id: uid('m'), role: 'user', content: q, createdAt: Date.now() });
       if (conversation.autoTitle !== false && conversation.messages.length === 1) conversation.title = conv.deriveTitle(q);
-      const ai = { role: 'assistant', content: '' };
+      const ai = { id: uid('m'), role: 'assistant', content: '', createdAt: Date.now() };
       conversation.messages.push(ai);
       renderMessages();
       const aiNode = list.lastElementChild;
@@ -339,13 +339,15 @@ export function initVBot() {
       const context = attachCode ? editorCode() : null;
       const history = conversation.messages.filter((m) => m !== ai);
       const { backend } = appState.get();
-      const useLocal = local.localStatus().state === 'ready' && !(backend.reachable && hasProvider(backend));
+      let savedProvider = 'auto';
+      try { savedProvider = localStorage.getItem('vc-ai-provider') || 'auto'; } catch { /* ignore */ }
+      const useLocal = savedProvider === 'browser' || (savedProvider === 'auto' && local.localStatus().state === 'ready' && !(backend.reachable && hasProvider(backend)));
       try {
         if (useLocal) {
           ai.provider = 'browser';
-          for await (const chunk of local.streamLocal({ messages: history.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content })), system: localSystemPrompt(mode, context), signal: my.signal })) { ai.content += chunk; paint(); }
+          for await (const chunk of local.streamLocal({ messages: prepareLocalMessages(history), system: localSystemPrompt(mode, context), signal: my.signal })) { ai.content += chunk; paint(); }
         } else {
-          for await (const ev of streamChat({ messages: history, mode, context, signal: my.signal })) {
+          for await (const ev of streamChat({ messages: history, mode, provider: savedProvider, context, signal: my.signal })) {
             if (ev.type === 'meta') { ai.provider = ev.data.provider; ai.model = ev.data.model; }
             else if (ev.type === 'delta') { ai.content += ev.data.text || ''; paint(); }
             else if (ev.type === 'error') throw new AIError(ev.data.code, ev.data.message);

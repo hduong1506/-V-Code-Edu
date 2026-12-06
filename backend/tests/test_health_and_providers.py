@@ -78,3 +78,17 @@ def test_dotenv_parser_and_settings():
     assert d.gemini_fallback_models == ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
     assert settings_from_env({"GEMINI_FALLBACK_MODELS": "a, b"}).gemini_fallback_models == ("a", "b")
     assert "https://v-code-edu.web.app" in d.allowed_origins
+    assert "https://hduong1506.github.io" in d.allowed_origins
+    assert "https://vcode-edu.onrender.com" in d.allowed_origins
+
+    multi = settings_from_env({
+        "GEMINI_API_KEYS": "k1, k2\nk3",
+        "GEMINI_API_KEY": "k2",
+        "GEMINI_API_KEY_1": "k4",
+        "GEMINI_API_KEY_10": "k10",
+        "GEMINI_API_KEY_2": "k5",
+        "GEMINI_KEY_COOLDOWN": "90",
+    })
+    assert multi.gemini_api_keys == ("k1", "k2", "k3", "k4", "k5", "k10")
+    assert multi.gemini_api_key == "k1"
+    assert multi.gemini_key_cooldown == 90.0

@@ -97,13 +97,14 @@ export default {
 
     // Content handed over from other pages (e.g. "Hỏi V-Mentor" in the IDE)
     const incoming = await kv.get('ai:incoming', null);
-    if (incoming && Date.now() - incoming.at < 60000) await kv.del('ai:incoming');
+    if (incoming) await kv.del('ai:incoming');
+    const freshIncoming = incoming && Date.now() - incoming.at < 60000 ? incoming : null;
 
     const chat = createChat(chatHost, {
       conversationId: activeId,
-      mode: incoming?.mode || ctx.query.mode || 'tutor',
-      context: incoming?.context || null,
-      initialPrompt: incoming && Date.now() - incoming.at < 60000 ? incoming.prompt : (ctx.query.q || null),
+      mode: freshIncoming?.mode || ctx.query.mode || 'tutor',
+      context: freshIncoming?.context || null,
+      initialPrompt: freshIncoming ? freshIncoming.prompt : (ctx.query.q || null),
       headerStart: toggle,
       onConversation: (id) => { activeId = id; history.replaceState(null, '', `#/ai/${id}`); renderList(); },
     });

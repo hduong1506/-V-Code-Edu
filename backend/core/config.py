@@ -22,6 +22,8 @@ DEFAULT_ALLOWED_ORIGINS = (
     "http://127.0.0.1:8000",
     "https://v-code-edu.web.app",
     "https://v-code-edu.firebaseapp.com",
+    "https://hduong1506.github.io",
+    "https://vcode-edu.onrender.com",
 )
 
 
@@ -94,6 +96,35 @@ def _list(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(item.strip() for item in value.split(",") if item.strip())
 
 
+def _parse_gemini_keys(env: Mapping[str, str]) -> tuple[str, ...]:
+    """Gộp danh sách khóa Gemini từ GEMINI_API_KEYS, GEMINI_API_KEY và GEMINI_API_KEY_1..N (bỏ trùng, giữ thứ tự)."""
+    raw: list[str] = []
+    multi = env.get("GEMINI_API_KEYS") or ""
+    if multi.strip():
+        for part in multi.replace("\r", "\n").replace(";", ",").replace("\n", ",").split(","):
+            k = part.strip()
+            if k:
+                raw.append(k)
+    single = (env.get("GEMINI_API_KEY") or "").strip()
+    if single:
+        raw.append(single)
+    numbered: list[tuple[int, str]] = []
+    for key, val in env.items():
+        if key.startswith("GEMINI_API_KEY_") and key[len("GEMINI_API_KEY_"):].isdigit():
+            cleaned = (val or "").strip()
+            if cleaned:
+                numbered.append((int(key[len("GEMINI_API_KEY_"):]), cleaned))
+    for _, val in sorted(numbered, key=lambda x: x[0]):
+        raw.append(val)
+    seen: set[str] = set()
+    out: list[str] = []
+    for k in raw:
+        if k not in seen:
+            seen.add(k)
+            out.append(k)
+    return tuple(out)
+
+
 @dataclass(frozen=True)
 class Settings:
     app_version: str = APP_VERSION
@@ -120,6 +151,8 @@ class Settings:
     ai_total_timeout: float = 120.0
 
     gemini_api_key: str = ""
+    gemini_api_keys: tuple[str, ...] = ()
+    gemini_key_cooldown: float = 60.0
     gemini_model: str = "gemini-3.5-flash"
     gemini_fallback_models: tuple[str, ...] = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
@@ -151,6 +184,7 @@ def settings_from_env(env: Mapping[str, str] | None = None) -> Settings:
     token_param = (e.get("OPENAI_TOKEN_PARAM") or defaults.openai_token_param).strip()
     if token_param not in ("max_tokens", "max_completion_tokens"):
         token_param = defaults.openai_token_param
+    gemini_keys = _parse_gemini_keys(e)
     return Settings(
         environment=(e.get("APP_ENV") or defaults.environment).strip(),
         log_level=(e.get("LOG_LEVEL") or defaults.log_level).strip().upper(),
@@ -169,7 +203,9 @@ def settings_from_env(env: Mapping[str, str] | None = None) -> Settings:
         ai_connect_timeout=_float(e.get("AI_CONNECT_TIMEOUT"), defaults.ai_connect_timeout),
         ai_read_timeout=_float(e.get("AI_READ_TIMEOUT"), defaults.ai_read_timeout),
         ai_total_timeout=_float(e.get("AI_TOTAL_TIMEOUT"), defaults.ai_total_timeout),
-        gemini_api_key=(e.get("GEMINI_API_KEY") or "").strip(),
+        gemini_api_key=gemini_keys[0] if gemini_keys else "",
+        gemini_api_keys=gemini_keys,
+        gemini_key_cooldown=max(5.0, _float(e.get("GEMINI_KEY_COOLDOWN"), defaults.gemini_key_cooldown)),
         gemini_model=(e.get("GEMINI_MODEL") or defaults.gemini_model).strip(),
         gemini_fallback_models=_list(e.get("GEMINI_FALLBACK_MODELS"), defaults.gemini_fallback_models),
         gemini_base_url=(e.get("GEMINI_BASE_URL") or defaults.gemini_base_url).strip().rstrip("/"),

@@ -1,21 +1,31 @@
 # Render Blueprint — một Web Service chạy backend FastAPI và phục vụ luôn giao diện.
 # Render → New → Blueprint → chọn repo này. Khóa API nhập trên Render, không ghi vào file này.
+# Lưu ý vùng (region): dùng oregon (Mỹ) thay vì singapore để tránh lỗi Google Gemini HTTP 400
+# "User location is not supported for the API use" từ dải IP Render Singapore.
 services:
   - type: web
     name: vcode-edu
     runtime: python
     plan: free
-    region: singapore
+    region: oregon
     branch: main
     buildCommand: pip install -r backend/requirements.txt
     startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
-      - key: GEMINI_API_KEY
+      # Nhập 5-10 khóa Google Gemini ngăn cách bằng dấu phẩy (ví dụ: key1,key2,key3,...)
+      # Ngoài ra backend cũng tự nhận thêm GEMINI_API_KEY và GEMINI_API_KEY_1..GEMINI_API_KEY_10 nếu thêm riêng.
+      - key: GEMINI_API_KEYS
         sync: false
+      - key: GEMINI_KEY_COOLDOWN
+        value: "60"
       - key: GEMINI_MODEL
         value: gemini-3.5-flash
+      - key: GEMINI_FALLBACK_MODELS
+        value: gemini-3.5-flash-lite,gemini-3.1-flash-lite
+      - key: ALLOWED_ORIGINS
+        value: https://hduong1506.github.io,https://vcode-edu.onrender.com,https://v-code-edu.web.app,https://v-code-edu.firebaseapp.com,http://localhost:5500,http://localhost:8000
       - key: SERVE_FRONTEND
         value: "1"
       - key: TRUST_PROXY
