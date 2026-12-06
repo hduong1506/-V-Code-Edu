@@ -124,6 +124,44 @@ function setActiveNav(navId) {
   moveIndicator();
 }
 
+const routeHistory = [];
+function parentPath(path) {
+  const parts = String(path || '/').replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+  if (parts.length <= 1) return '/';
+  return `/${parts.slice(0, -1).join('/')}`;
+}
+
+function initBackButton() {
+  const btn = $('[data-nav-back]');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    if (routeHistory.length > 1) {
+      history.back();
+    } else {
+      const cur = routeHistory[routeHistory.length - 1] || '/';
+      navigate(parentPath(cur));
+    }
+  });
+}
+
+function updateBackButton(path) {
+  const btn = $('[data-nav-back]');
+  const clean = String(path || '/').replace(/\/+$/, '') || '/';
+  if (routeHistory.length >= 2 && routeHistory[routeHistory.length - 2] === clean) {
+    routeHistory.pop();
+  } else if (routeHistory[routeHistory.length - 1] !== clean) {
+    routeHistory.push(clean);
+    if (routeHistory.length > 50) routeHistory.shift();
+  }
+  if (!btn) return;
+  const isHome = clean === '/';
+  const shouldShow = !isHome;
+  if (btn.hidden === shouldShow) {
+    btn.hidden = !shouldShow;
+    requestAnimationFrame(moveIndicator);
+  }
+}
+
 function initBurger() {
   const btn = $('[data-burger]');
   const drawer = $('[data-mobile-drawer]');
@@ -320,6 +358,7 @@ function boot() {
   initTheme();
   initNetwork();
   renderNav();
+  initBackButton();
   initBurger();
   renderThemeToggle();
   renderAccount();
@@ -358,6 +397,7 @@ function boot() {
   bus.on('auth:profile-denied', () => toast('Không đọc được hồ sơ trên máy chủ (quyền truy cập). Hãy đảm bảo firestore.rules đã được triển khai.', { type: 'warning', duration: 8000 }));
 
   bus.on('route:change', ({ nav, path }) => {
+    updateBackButton(path);
     setActiveNav(nav);
     document.documentElement.dataset.section = nav || 'none';
     const route = path || '/';

@@ -4,8 +4,8 @@ import { icon } from '../components/icons.js';
 import { appState, bus } from '../core/store.js';
 import { toast, confirmDialog, downloadFile } from '../core/ui.js';
 import { setTheme, getThemePreference } from '../core/theme.js';
-import { getApiBase, setApiBase, normalizeApiBase, PYODIDE_BASE, KATEX_BASE } from '../config.js';
-import { clearProvidersCache } from '../services/ai-client.js';
+import { getApiBase, setApiBase, PYODIDE_BASE, KATEX_BASE } from '../config.js';
+import * as cfgMod from '../config.js';
 import { refreshBackendStatus } from '../core/net.js';
 import { firestore, changePassword, resetPassword, logout, hasPasswordProvider } from '../services/auth.js';
 import { firebaseErrorMessage } from '../services/firebase.js';
@@ -149,14 +149,20 @@ export default {
           h('div', { class: 'cluster cluster--sm' }, h('div', { class: 'grow', style: 'min-width:220px' }, api),
             h('button', { class: 'btn btn--primary', type: 'button', onClick: async () => {
               const raw = api.value.trim();
-              if (raw && !normalizeApiBase(raw)) { toast('Địa chỉ máy chủ không hợp lệ (ví dụ: https://vcode-edu.onrender.com).', { type: 'warning' }); return; }
+              const norm = cfgMod.normalizeApiBase ? cfgMod.normalizeApiBase(raw) : raw;
+              if (raw && !norm) { toast('Địa chỉ máy chủ không hợp lệ (ví dụ: https://vcode-edu.onrender.com).', { type: 'warning' }); return; }
               setApiBase(raw || null);
               api.value = getApiBase();
-              clearProvidersCache();
+              import('../services/ai-client.js').then((m) => m.clearProvidersCache?.()).catch(() => {});
               await refreshBackendStatus();
               toast('Đã lưu địa chỉ máy chủ.', { type: 'success' });
             } }, 'Lưu & kiểm tra'),
-            h('button', { class: 'btn btn--ghost', type: 'button', onClick: async () => { setApiBase(null); api.value = getApiBase(); clearProvidersCache(); await refreshBackendStatus(); } }, 'Mặc định')),
+            h('button', { class: 'btn btn--ghost', type: 'button', onClick: async () => {
+              setApiBase(null);
+              api.value = getApiBase();
+              import('../services/ai-client.js').then((m) => m.clearProvidersCache?.()).catch(() => {});
+              await refreshBackendStatus();
+            } }, 'Mặc định')),
           status),
         section('AI trên trình duyệt (tùy chọn)', null, localBox),
       ];

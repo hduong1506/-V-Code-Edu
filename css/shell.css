@@ -38,6 +38,18 @@ html[data-section="account"] { --section-accent: var(--brand); }
 }
 html.is-scrolled .topnav { box-shadow: 0 10px 30px -22px rgba(11, 20, 51, 0.45); }
 .topnav .brand { color: var(--nav-fg-strong); }
+.nav-back {
+  width: 36px; height: 36px; flex-shrink: 0; border-radius: 11px;
+  border: 1px solid var(--nav-border);
+  background: color-mix(in srgb, var(--bg-elev) 75%, transparent);
+  color: var(--nav-fg-strong);
+  transition: background-color 160ms var(--ease), border-color 160ms var(--ease), transform 160ms var(--ease);
+}
+.nav-back:hover { background: var(--nav-hover); border-color: color-mix(in srgb, var(--section-accent) 45%, var(--nav-border)); }
+.nav-back:hover .icon { transform: translateX(-2px); }
+.nav-back:active { transform: scale(0.95); }
+.nav-back .icon { width: 17px; height: 17px; transition: transform 160ms var(--ease); }
+@media (max-width: 520px) { .nav-back { width: 34px; height: 34px; } }
 .brand__tile {
   position: relative; display: grid; place-items: center;
   width: 36px; height: 36px; border-radius: 11px; background: #fff;
@@ -96,7 +108,6 @@ html.is-scrolled .topnav { box-shadow: 0 10px 30px -22px rgba(11, 20, 51, 0.45);
 .status-pill:hover { border-color: color-mix(in srgb, var(--status-c, var(--success)) 45%, var(--nav-border)); }
 .status-pill:active { transform: scale(0.97); }
 .status-pill__dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--status-c, var(--success)); flex-shrink: 0; }
-.status-pill__dot::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--status-c, var(--success)); opacity: 0; animation: status-ping 2.2s var(--ease-out) infinite; }
 .status-pill__sub { font-weight: 500; color: var(--nav-fg); }
 .status-pill[data-state="online"] { --status-c: #16a34a; }
 html[data-theme="dark"] .status-pill[data-state="online"] { --status-c: #4ade80; }
@@ -241,11 +252,10 @@ html[data-section="classroom"] .nav-indicator { background: color-mix(in srgb, v
 .route-progress.is-active i { opacity: 1; width: 78%; transition: width 2.2s cubic-bezier(0.1, 0.7, 0.2, 1); }
 .route-progress.is-done i { opacity: 0; width: 100%; transition: width 200ms var(--ease), opacity 380ms 160ms var(--ease); }
 
-.app-main.is-entering { animation: page-enter 560ms var(--ease-out); }
+.app-main.is-entering { animation: page-enter 180ms var(--ease-out); }
 @keyframes page-enter {
-  from { opacity: 0; transform: translateY(14px) scale(0.995); filter: blur(4px); }
-  60% { filter: blur(0); }
-  to { opacity: 1; transform: none; filter: none; }
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
 
 /* ---------- Intro (animated logo presentation) ---------- */

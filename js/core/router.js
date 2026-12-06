@@ -126,6 +126,19 @@ async function handleRoute() {
     clearTimeout(slowTimer);
     console.error('[router] failed to load route', path, err);
     if (token !== navToken) return;
+    const msg = String(err?.message || err || '');
+    const isStaleModule = appState.get().online && /does not provide an export|dynamically imported module|error loading dynamically/i.test(msg);
+    if (isStaleModule) {
+      try {
+        const key = 'vc-mod-reload';
+        const last = Number(sessionStorage.getItem(key) || '0');
+        if (Date.now() - last > 15000) {
+          sessionStorage.setItem(key, String(Date.now()));
+          location.reload();
+          return;
+        }
+      } catch { /* ignore */ }
+    }
     bus.emit('route:mounted', { path, nav: route.nav, error: true });
     const offline = !appState.get().online;
     mountEl(outlet, h('div', { class: 'container page' },
@@ -133,8 +146,8 @@ async function handleRoute() {
         h('h3', null, offline ? 'Trang này chưa có trong bộ nhớ offline' : 'Không tải được trang'),
         h('p', null, offline
           ? 'Bạn đang ngoại tuyến và trang này chưa từng được mở khi có mạng. Hãy kết nối Internet rồi thử lại.'
-          : `Đã xảy ra lỗi: ${err?.message || err}`),
-        h('button', { class: 'btn btn--primary', onClick: () => handleRoute() }, 'Thử lại'),
+          : `Đã xảy ra lỗi: ${msg}`),
+        h('button', { class: 'btn btn--primary', onClick: () => (isStaleModule ? location.reload() : handleRoute()) }, isStaleModule ? 'Tải lại ứng dụng' : 'Thử lại'),
       )));
   }
 }
