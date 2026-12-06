@@ -397,15 +397,21 @@ function boot() {
   bus.on('auth:profile-denied', () => toast('Không đọc được hồ sơ trên máy chủ (quyền truy cập). Hãy đảm bảo firestore.rules đã được triển khai.', { type: 'warning', duration: 8000 }));
 
   bus.on('route:change', ({ nav, path }) => {
+    document.documentElement.dataset.section = nav || 'none';
     updateBackButton(path);
     setActiveNav(nav);
-    document.documentElement.dataset.section = nav || 'none';
     const route = path || '/';
     const appPage = /^\/(workspace|ai)(\/|$)/.test(route) || /^\/learn\/[^/]+\/[^/]+/.test(route) || /^\/challenges\/[^/]+/.test(route);
     document.body.classList.toggle('is-app-page', appPage);
     $('[data-footer]').hidden = false;
+    requestAnimationFrame(moveIndicator);
   });
+  bus.on('route:mounted', () => requestAnimationFrame(moveIndicator));
   window.addEventListener('resize', moveIndicator, { passive: true });
+  if ('ResizeObserver' in window) {
+    const navLinksEl = $('[data-nav-links]');
+    if (navLinksEl) new ResizeObserver(() => moveIndicator()).observe(navLinksEl);
+  }
   document.fonts?.ready.then(moveIndicator);
 
   startRouter($('#app-main'));

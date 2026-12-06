@@ -151,7 +151,14 @@ html[data-theme="dark"] .status-pill[data-state="offline"] { color: #fcd34d; bac
 html[data-theme="dark"] .xp-chip { color: #86efac; background: rgba(34, 197, 94, 0.12); border-color: rgba(34, 197, 94, 0.3); }
 @keyframes xp-bump { 30% { transform: scale(1.18); } }
 
-@media (max-width: 1240px) { .status-pill__sub { display: none; } }
+@media (max-width: 1460px) { .status-pill__sub { display: none; } }
+@media (max-width: 1260px) {
+  .topnav__inner { gap: 8px; }
+  .topnav__links { margin-left: 2px; }
+  .navlink { padding: 0 7px; font-size: 12.5px; gap: 4px; }
+  .navlink .icon { width: 14px; height: 14px; }
+  .account-btn__name { max-width: 100px; }
+}
 @media (max-width: 640px) {
   .status-panel { position: fixed; left: 12px; right: 12px; top: calc(var(--nav-h) + 6px); width: auto; }
 }
@@ -171,7 +178,7 @@ html[data-theme="dark"] .xp-chip { color: #86efac; background: rgba(34, 197, 94,
 
 /* ---------- Account ---------- */
 .btn.nav-burger { display: none; }
-@media (max-width: 1080px) { .btn.nav-burger { display: inline-flex; } }
+@media (max-width: 1120px) { .btn.nav-burger { display: inline-flex; } }
 
 .account-btn { display: inline-flex; align-items: center; gap: 8px; padding: 3px 10px 3px 3px; height: 40px; border-radius: var(--radius-pill); border: 1px solid var(--nav-border); background: color-mix(in srgb, var(--bg-elev) 80%, transparent); color: var(--nav-fg-strong); font-weight: 600; font-size: var(--fs-sm); transition: border-color 200ms, box-shadow 200ms; }
 .account-btn:hover { border-color: var(--section-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--section-accent) 16%, transparent); }
@@ -215,7 +222,7 @@ html[data-section="home"] .page-root--home { margin-top: calc(-1 * var(--nav-h))
 /* Challenges: dark tactical bar, angular indicator */
 html[data-section="challenges"] .topnav { backdrop-filter: blur(16px) saturate(1.3); }
 html[data-section="challenges"] .nav-indicator { border-radius: 2px; clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); background: rgba(255, 70, 85, 0.16); box-shadow: none; }
-html[data-section="challenges"] .navlink { text-transform: uppercase; letter-spacing: 0.06em; font-size: 12px; }
+html[data-section="challenges"] .navlink { text-transform: uppercase; letter-spacing: 0.03em; font-size: 11.5px; }
 html[data-section="challenges"] .status-pill, html[data-section="challenges"] .account-btn { background: rgba(255, 255, 255, 0.04); }
 html[data-section="challenges"] .brand__name { color: #f4f5f7; }
 
