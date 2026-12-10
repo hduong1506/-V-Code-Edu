@@ -381,3 +381,45 @@ def test_provider_run_total_timeout_and_cancel():
         assert run2.task.cancelled()
 
     asyncio.run(scenario())
+
+
+def test_registry_gemini_gateway_for_openai_anthropic_ollama():
+    from backend.ai.registry import ProviderRegistry
+    from backend.core.config import settings_from_env
+
+    s = settings_from_env({
+        "GEMINI_API_KEYS": "K1,K2,K3,K4,K5",
+        "GEMINI_MODEL": "gemini-3.5-flash-lite",
+        "OPENAI_API_KEY": "OK1",
+        "OPENAI_BASE_URL": "https://generativelanguage.googleapis.com/v1beta",
+        "OPENAI_MODEL": "gemini-3.5-flash-lite",
+        "ANTHROPIC_API_KEY": "AK1",
+        "ANTHROPIC_BASE_URL": "https://generativelanguage.googleapis.com/v1beta",
+        "ANTHROPIC_MODEL": "gemini-3.5-flash-lite",
+        "OLLAMA_ENABLED": "1",
+        "OLLAMA_API_KEY": "LK1",
+        "OLLAMA_BASE_URL": "https://generativelanguage.googleapis.com/v1beta",
+        "OLLAMA_MODEL": "gemini-3.5-flash-lite",
+    })
+    reg = ProviderRegistry.from_settings(s)
+    desc = asyncio.run(reg.describe())
+    by_id = {d["id"]: d for d in desc}
+    assert [d["id"] for d in desc] == ["gemini", "openai", "anthropic", "ollama"]
+    assert all(d["available"] is True for d in desc)
+    assert by_id["openai"]["label"] == "OpenAI" and by_id["openai"]["kind"] == "cloud"
+    assert by_id["anthropic"]["label"] == "Anthropic Claude" and by_id["anthropic"]["kind"] == "cloud"
+    assert by_id["ollama"]["label"] == "Ollama (AI cục bộ)" and by_id["ollama"]["kind"] == "local"
+    assert [p.id for p in asyncio.run(reg.candidates("auto"))] == ["gemini", "openai", "anthropic", "ollama"]
+    assert [p.id for p in asyncio.run(reg.candidates("local"))] == ["ollama"]
+    assert len(reg.get("gemini").api_keys) == 5
+
+    # Khi OLLAMA_API_KEY rỗng nhưng trỏ Gemini URL → unavailable ngay lập tức (không probe)
+    s_no_key = settings_from_env({
+        "OLLAMA_ENABLED": "1",
+        "OLLAMA_API_KEY": "",
+        "OLLAMA_BASE_URL": "https://generativelanguage.googleapis.com/v1beta",
+    })
+    reg2 = ProviderRegistry.from_settings(s_no_key)
+    assert asyncio.run(reg2.get("ollama").is_available()) is False
+    asyncio.run(reg.aclose())
+    asyncio.run(reg2.aclose())

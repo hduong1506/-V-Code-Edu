@@ -31,7 +31,13 @@ const LOCAL_PROMPTS = {
   knowledge: 'Trả lời kiến thức công nghệ ngắn gọn kèm 1 ví dụ.',
 };
 
-export function localSystemPrompt(modeId, context) {
+export function localSystemPrompt(modeId, context, { compact = false } = {}) {
+  if (compact) {
+    let p = 'Trợ lý lập trình V-Code Edu. Trả lời bằng tiếng Việt cực ngắn (2-4 câu), đi thẳng vào ý chính.';
+    if (context?.code) p += `\nCode:\n${String(context.code).slice(0, 800)}`;
+    if (context?.error) p += `\nLỗi: ${String(context.error).slice(0, 300)}`;
+    return p;
+  }
   let p = `${COMMON} ${LOCAL_PROMPTS[modeId] || LOCAL_PROMPTS.tutor}`;
   if (context?.code) p += `\n\nCode (${context.language || 'code'}):\n\`\`\`${context.language || ''}\n${String(context.code).slice(0, 2000)}\n\`\`\``;
   if (context?.error) p += `\n\nLỗi:\n${String(context.error).slice(0, 800)}`;

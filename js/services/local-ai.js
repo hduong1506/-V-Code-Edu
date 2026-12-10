@@ -1,26 +1,67 @@
 // V-Code Edu — optional on-device AI (WebLLM + WebGPU). Runs entirely in the browser:
 // after a one-time model download (cached by the browser), it works WITHOUT Internet.
-// Uses a lightweight model (Qwen2.5 0.5B by default), capped KV cache (2048 tokens), and a Web Worker
-// so replies stay fast (~2-4s) and never freeze the UI.
+// Supports 3 user-selectable speed/quality levels (Siêu nhanh / Cân bằng / Chuyên sâu),
+// dedicated Web Worker execution, and compact KV cache so replies finish in ~1-3s on laptop iGPUs.
 import { WEBLLM_URL } from '../config.js';
 import { kv } from '../core/idb.js';
 
-export const LOCAL_MODEL_PRESETS = [
+export const LOCAL_SPEED_LEVELS = [
   {
-    id: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
+    id: 'turbo',
+    label: '⚡ Siêu nhanh (0.5B)',
+    fullLabel: '⚡ Siêu nhanh · Qwen2.5 0.5B (~350 MB)',
+    short: 'Siêu nhanh · 0.5B',
+    modelId: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
     fallbackF32: 'Qwen2.5-0.5B-Instruct-q4f32_1-MLC',
-    label: 'Siêu nhanh · Qwen2.5 0.5B (~350 MB)',
-    short: 'Qwen2.5 0.5B',
-    hint: 'Khuyên dùng: tải nhẹ, phản hồi nhanh gấp ~3 lần trên laptop.',
+    contextWindow: 1024,
+    historyLimit: 2,
+    maxTokens: 180,
+    temperature: 0.25,
+    topP: 0.85,
+    compactPrompt: true,
+    hint: 'Nhanh nhất (~1–2 giây/câu): câu trả lời ngắn gọn, tải nhẹ ~350 MB.',
   },
   {
-    id: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
+    id: 'balanced',
+    label: '⚖️ Cân bằng (0.5B)',
+    fullLabel: '⚖️ Cân bằng · Qwen2.5 0.5B (~350 MB)',
+    short: 'Cân bằng · 0.5B',
+    modelId: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
+    fallbackF32: 'Qwen2.5-0.5B-Instruct-q4f32_1-MLC',
+    contextWindow: 2048,
+    historyLimit: 6,
+    maxTokens: 450,
+    temperature: 0.35,
+    topP: 0.9,
+    compactPrompt: false,
+    hint: 'Cân bằng tốc độ và độ chi tiết (dùng chung gói 0.5B — chuyển ngay không cần tải lại).',
+  },
+  {
+    id: 'deep',
+    label: '🧠 Chuyên sâu (1.5B)',
+    fullLabel: '🧠 Chuyên sâu · Qwen2.5 1.5B (~1 GB)',
+    short: 'Chuyên sâu · 1.5B',
+    modelId: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
     fallbackF32: 'Qwen2.5-1.5B-Instruct-q4f32_1-MLC',
-    label: 'Cân bằng · Qwen2.5 1.5B (~1 GB)',
-    short: 'Qwen2.5 1.5B',
-    hint: 'Trả lời chi tiết hơn nhưng chậm hơn trên máy không có card rời.',
+    contextWindow: 2048,
+    historyLimit: 8,
+    maxTokens: 768,
+    temperature: 0.4,
+    topP: 0.9,
+    compactPrompt: false,
+    hint: 'Giải thích sâu và thông minh hơn nhưng trả lời chậm hơn (~6–10 giây).',
   },
 ];
+
+// Backward-compatible export for any caller referencing presets
+export const LOCAL_MODEL_PRESETS = LOCAL_SPEED_LEVELS.map((l) => ({
+  id: l.modelId,
+  fallbackF32: l.fallbackF32,
+  label: l.fullLabel,
+  short: l.short,
+  hint: l.hint,
+  levelId: l.id,
+}));
 
 const PREFERRED_MODELS = [
   'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
@@ -31,15 +72,29 @@ const PREFERRED_MODELS = [
   'gemma-2-2b-it-q4f16_1-MLC',
 ];
 
-const MODEL_PREF_KEY = 'local-ai:preferred';
+const LEVEL_LS_KEY = 'vc-local-ai-level';
 const DOWNLOADED_KEY = 'local-ai:model';
+const DOWNLOADED_SET_KEY = 'local-ai:models';
+
+export function speedLevelById(id) {
+  return LOCAL_SPEED_LEVELS.find((l) => l.id === id) || LOCAL_SPEED_LEVELS[0];
+}
+
+export function getLocalSpeedLevel() {
+  try {
+    const saved = localStorage.getItem(LEVEL_LS_KEY);
+    if (saved && LOCAL_SPEED_LEVELS.some((l) => l.id === saved)) return saved;
+  } catch { /* ignore */ }
+  return 'turbo';
+}
 
 let engine = null;
 let worker = null;
 let loading = null;
 let modelId = null;
+let loadedContextWindow = 0;
 const listeners = new Set();
-let status = { state: 'idle', progress: 0, text: '', model: null }; // idle | loading | ready | error | unsupported
+let status = { state: 'idle', progress: 0, text: '', model: null, level: getLocalSpeedLevel() }; // idle | loading | ready | error | unsupported
 
 function setStatus(s) {
   status = { ...status, ...s };
@@ -61,30 +116,54 @@ export function isWebGPUAvailable() {
 }
 
 export function localModelShortName(id = modelId) {
-  if (!id) return '';
-  const preset = LOCAL_MODEL_PRESETS.find((p) => p.id === id || p.fallbackF32 === id);
-  if (preset) return preset.short;
+  const lvl = speedLevelById(getLocalSpeedLevel());
+  if (!id) return lvl.short;
+  const is05 = /0\.5B/i.test(id);
+  const is15 = /1\.5B/i.test(id);
+  if (is05) return lvl.id === 'turbo' ? 'Siêu nhanh · 0.5B' : 'Cân bằng · 0.5B';
+  if (is15) return lvl.id === 'turbo' ? 'Siêu nhanh · 1.5B' : 'Chuyên sâu · 1.5B';
   return String(id).replace(/-Instruct.*|-it.*/i, '').replace(/-MLC$/i, '');
 }
 
-/** Whether the user previously downloaded a model on this device. */
+/** Whether the user previously downloaded any browser AI model on this device. */
 export async function wasDownloaded() {
   return Boolean(await kv.get(DOWNLOADED_KEY, null));
 }
 
+async function getDownloadedModels() {
+  const arr = await kv.get(DOWNLOADED_SET_KEY, null);
+  const last = await kv.get(DOWNLOADED_KEY, null);
+  const set = new Set(Array.isArray(arr) ? arr : []);
+  if (last) set.add(last);
+  return set;
+}
+
+async function recordDownloadedModel(id) {
+  const set = await getDownloadedModels();
+  set.add(id);
+  await Promise.all([kv.set(DOWNLOADED_KEY, id), kv.set(DOWNLOADED_SET_KEY, [...set])]);
+}
+
 export async function getPreferredLocalModel() {
-  const pref = await kv.get(MODEL_PREF_KEY, null);
-  if (pref) return pref;
-  const saved = await kv.get(DOWNLOADED_KEY, null);
-  return saved || LOCAL_MODEL_PRESETS[0].id;
+  return speedLevelById(getLocalSpeedLevel()).modelId;
 }
 
 export async function setPreferredLocalModel(id) {
-  await kv.set(MODEL_PREF_KEY, id || LOCAL_MODEL_PRESETS[0].id);
+  const lvl = LOCAL_SPEED_LEVELS.find((l) => l.modelId === id || l.fallbackF32 === id || l.id === id);
+  setLocalSpeedLevel(lvl ? lvl.id : 'turbo');
+}
+
+export function setLocalSpeedLevel(levelId) {
+  const lvl = speedLevelById(levelId);
+  try { localStorage.setItem(LEVEL_LS_KEY, lvl.id); } catch { /* ignore */ }
+  const readyLabel = status.state === 'ready' ? `Sẵn sàng: ${localModelShortName(modelId)}` : status.text;
+  setStatus({ level: lvl.id, text: readyLabel });
+  return lvl;
 }
 
 async function unloadEngine() {
   loading = null;
+  loadedContextWindow = 0;
   if (engine) {
     try { await engine.unload?.(); } catch { /* noop */ }
     engine = null;
@@ -105,9 +184,9 @@ async function hasShaderF16() {
   }
 }
 
-async function createFastEngine(webllm, targetId, onProgress) {
+async function createFastEngine(webllm, targetId, contextWindow, onProgress) {
   const engineCfg = { initProgressCallback: onProgress };
-  const chatOpts = { context_window_size: 2048 };
+  const chatOpts = { context_window_size: contextWindow };
 
   // Prefer running WebLLM in a dedicated module Worker so GPU/tokenization never lags the UI.
   if (typeof Worker !== 'undefined' && typeof webllm.CreateWebWorkerMLCEngine === 'function') {
@@ -122,7 +201,7 @@ async function createFastEngine(webllm, targetId, onProgress) {
     }
   }
 
-  // Fallback to main-thread engine (still with compact 2048 KV cache).
+  // Fallback to main-thread engine (still with compact KV cache).
   try {
     return await webllm.CreateMLCEngine(targetId, engineCfg, chatOpts);
   } catch {
@@ -130,37 +209,58 @@ async function createFastEngine(webllm, targetId, onProgress) {
   }
 }
 
-export async function loadLocalModel(requestedId = null) {
+function modelMatchesLevel(id, lvl) {
+  return Boolean(id && (id === lvl.modelId || id === lvl.fallbackF32));
+}
+
+export async function loadLocalModel(levelOrModelId = null) {
   if (!isWebGPUAvailable()) {
     setStatus({ state: 'unsupported', text: 'Trình duyệt này chưa hỗ trợ WebGPU (cần Chrome/Edge bản mới trên máy tính).' });
     throw new Error(status.text);
   }
 
-  // If switching to a different model explicitly, unload current engine first.
-  if (requestedId && modelId && requestedId !== modelId) {
-    await unloadEngine();
-    await setPreferredLocalModel(requestedId);
+  let lvl = speedLevelById(getLocalSpeedLevel());
+  if (levelOrModelId) {
+    const byLvl = LOCAL_SPEED_LEVELS.find((l) => l.id === levelOrModelId || l.modelId === levelOrModelId || l.fallbackF32 === levelOrModelId);
+    if (byLvl) lvl = setLocalSpeedLevel(byLvl.id);
   }
-  if (engine) return engine;
+
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const downloadedSet = await getDownloadedModels();
+  const targetAlreadyCached = downloadedSet.has(lvl.modelId) || downloadedSet.has(lvl.fallbackF32);
+
+  // If engine is already loaded:
+  // - If it matches the requested level's model (or we're offline and the new target isn't cached), reuse immediately!
+  // - If we're switching between turbo (1024) and balanced (2048) on the SAME 0.5B weights, keep it instant if already >= needed window!
+  if (engine && (modelMatchesLevel(modelId, lvl) || (offline && !targetAlreadyCached))) {
+    setStatus({ state: 'ready', progress: 100, text: `Sẵn sàng: ${localModelShortName(modelId)}`, model: modelId, level: lvl.id });
+    return engine;
+  }
+
+  // Switching to a different model family (e.g., 1.5B <-> 0.5B): unload previous engine first.
+  if (engine && !modelMatchesLevel(modelId, lvl)) {
+    await unloadEngine();
+  }
 
   if (!loading) {
     loading = (async () => {
-      setStatus({ state: 'loading', progress: 0, text: 'Đang nạp thư viện AI trên trình duyệt…' });
+      setStatus({ state: 'loading', progress: 0, text: 'Đang nạp AI trên trình duyệt…', level: lvl.id });
       const [webllm, f16] = await Promise.all([import(/* @vite-ignore */ WEBLLM_URL), hasShaderF16()]);
       const available = (webllm.prebuiltAppConfig?.model_list || []).map((m) => m.model_id);
-      const preferred = requestedId || await kv.get(MODEL_PREF_KEY, null);
-      const saved = await kv.get(DOWNLOADED_KEY, null);
+      const savedLast = await kv.get(DOWNLOADED_KEY, null);
 
       const candidates = [];
-      for (const id of [preferred, saved, ...PREFERRED_MODELS]) {
-        if (!id) continue;
-        const preset = LOCAL_MODEL_PRESETS.find((p) => p.id === id);
-        if (!f16 && preset?.fallbackF32) candidates.push(preset.fallbackF32);
-        candidates.push(id);
-        if (preset?.fallbackF32) candidates.push(preset.fallbackF32);
+      // When offline and the preferred target isn't cached yet, prioritize already-downloaded models so offline never fails.
+      if (offline && !targetAlreadyCached && savedLast) {
+        candidates.push(savedLast, ...downloadedSet);
       }
+      if (!f16 && lvl.fallbackF32) candidates.push(lvl.fallbackF32);
+      candidates.push(lvl.modelId);
+      if (lvl.fallbackF32) candidates.push(lvl.fallbackF32);
+      if (savedLast) candidates.push(savedLast);
+      candidates.push(...PREFERRED_MODELS);
 
-      modelId = candidates.find((id) => available.includes(id))
+      modelId = candidates.find((id) => id && available.includes(id))
         || available.find((id) => /0\.5B|1B|1\.5B/i.test(id))
         || available[0];
       if (!modelId) throw new Error('Không tìm thấy mô hình phù hợp trong WebLLM.');
@@ -170,16 +270,19 @@ export async function loadLocalModel(requestedId = null) {
         progress: Math.round((p.progress || 0) * 100),
         text: p.text || 'Đang tải mô hình…',
         model: modelId,
+        level: lvl.id,
       });
 
-      engine = await createFastEngine(webllm, modelId, onProgress);
-      await kv.set(DOWNLOADED_KEY, modelId);
-      if (requestedId) await setPreferredLocalModel(modelId);
-      setStatus({ state: 'ready', progress: 100, text: `Sẵn sàng: ${localModelShortName(modelId)}`, model: modelId });
+      const ctxWin = lvl.contextWindow || 2048;
+      engine = await createFastEngine(webllm, modelId, ctxWin, onProgress);
+      loadedContextWindow = ctxWin;
+      await recordDownloadedModel(modelId);
+      setStatus({ state: 'ready', progress: 100, text: `Sẵn sàng: ${localModelShortName(modelId)}`, model: modelId, level: lvl.id });
       return engine;
     })().catch((err) => {
       loading = null;
       engine = null;
+      loadedContextWindow = 0;
       if (worker) { try { worker.terminate(); } catch { /* noop */ } worker = null; }
       setStatus({ state: 'error', text: `Không tải được AI trên trình duyệt: ${err?.message || err}` });
       throw err;
@@ -192,20 +295,21 @@ export function localModelName() {
   return modelId;
 }
 
-/** Stream a reply from the on-device model. Yields text chunks. */
+/** Stream a reply from the on-device model using the currently selected speed level. */
 export async function* streamLocal({ messages, system, signal }) {
-  const eng = await loadLocalModel();
-  // Keep prompt compact so prefill + generation stay fast on laptop iGPUs.
-  const recent = messages.slice(-6).map((m) => ({
+  const lvl = speedLevelById(getLocalSpeedLevel());
+  const eng = await loadLocalModel(lvl.id);
+  const maxMsgChars = lvl.compactPrompt ? 700 : 1600;
+  const recent = messages.slice(-lvl.historyLimit).map((m) => ({
     role: m.role,
-    content: String(m.content || '').slice(0, 1800),
+    content: String(m.content || '').slice(0, maxMsgChars),
   }));
   const chunks = await eng.chat.completions.create({
     messages: [{ role: 'system', content: system }, ...recent],
     stream: true,
-    temperature: 0.35,
-    top_p: 0.9,
-    max_tokens: 512,
+    temperature: lvl.temperature,
+    top_p: lvl.topP,
+    max_tokens: lvl.maxTokens,
   });
   for await (const chunk of chunks) {
     if (signal?.aborted) {

@@ -168,6 +168,7 @@ class Settings:
     anthropic_base_url: str = "https://api.anthropic.com"
 
     ollama_enabled: bool = True
+    ollama_api_key: str = ""
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:3b"
 
@@ -219,6 +220,7 @@ def settings_from_env(env: Mapping[str, str] | None = None) -> Settings:
         anthropic_model=(e.get("ANTHROPIC_MODEL") or defaults.anthropic_model).strip(),
         anthropic_base_url=(e.get("ANTHROPIC_BASE_URL") or defaults.anthropic_base_url).strip().rstrip("/"),
         ollama_enabled=_bool(e.get("OLLAMA_ENABLED"), defaults.ollama_enabled),
+        ollama_api_key=(e.get("OLLAMA_API_KEY") or "").strip(),
         ollama_base_url=(e.get("OLLAMA_BASE_URL") or defaults.ollama_base_url).strip().rstrip("/"),
         ollama_model=(e.get("OLLAMA_MODEL") or defaults.ollama_model).strip(),
     )

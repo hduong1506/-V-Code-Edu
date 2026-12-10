@@ -56,8 +56,17 @@ class GeminiProvider(Provider):
         cooldown_seconds: float = 60.0,
         thinking_level: str = "",
         clock: Callable[[], float] = time.monotonic,
+        provider_id: str | None = None,
+        label: str | None = None,
+        kind: str | None = None,
     ):
         super().__init__(model)
+        if provider_id:
+            self.id = provider_id
+        if label:
+            self.label = label
+        if kind:
+            self.kind = kind
         self.api_keys = _normalize_keys(api_key)
         self.api_key = self.api_keys[0] if self.api_keys else ""
         self.base_url = base_url.rstrip("/")

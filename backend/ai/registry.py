@@ -30,6 +30,15 @@ NO_PROVIDER_MESSAGES = {
 }
 
 
+def _is_gemini_url(url: str) -> bool:
+    return "generativelanguage.googleapis.com" in (url or "").lower()
+
+
+def _gemini_model_for(configured_model: str, default_gemini_model: str) -> str:
+    m = (configured_model or "").strip()
+    return m if m.lower().startswith("gemini") else default_gemini_model
+
+
 class ProviderRegistry:
     def __init__(self, providers: list[Provider], http: HttpClientHolder | None = None):
         self._providers = list(providers)
@@ -44,6 +53,55 @@ class ProviderRegistry:
             write=15.0,
             pool=10.0,
         ))
+
+        def make_openai() -> Provider:
+            if _is_gemini_url(settings.openai_base_url):
+                return GeminiProvider(
+                    settings.openai_api_key,
+                    _gemini_model_for(settings.openai_model, settings.gemini_model),
+                    settings.openai_base_url,
+                    http,
+                    settings.gemini_fallback_models,
+                    cooldown_seconds=settings.gemini_key_cooldown,
+                    thinking_level=settings.gemini_thinking_level,
+                    provider_id="openai",
+                    label="OpenAI",
+                    kind="cloud",
+                )
+            return OpenAIProvider(settings.openai_api_key, settings.openai_model, settings.openai_base_url, http, settings.openai_token_param)
+
+        def make_anthropic() -> Provider:
+            if _is_gemini_url(settings.anthropic_base_url):
+                return GeminiProvider(
+                    settings.anthropic_api_key,
+                    _gemini_model_for(settings.anthropic_model, settings.gemini_model),
+                    settings.anthropic_base_url,
+                    http,
+                    settings.gemini_fallback_models,
+                    cooldown_seconds=settings.gemini_key_cooldown,
+                    thinking_level=settings.gemini_thinking_level,
+                    provider_id="anthropic",
+                    label="Anthropic Claude",
+                    kind="cloud",
+                )
+            return AnthropicProvider(settings.anthropic_api_key, settings.anthropic_model, settings.anthropic_base_url, http)
+
+        def make_ollama() -> Provider:
+            if _is_gemini_url(settings.ollama_base_url):
+                return GeminiProvider(
+                    settings.ollama_api_key if settings.ollama_enabled else (),
+                    _gemini_model_for(settings.ollama_model, settings.gemini_model),
+                    settings.ollama_base_url,
+                    http,
+                    settings.gemini_fallback_models,
+                    cooldown_seconds=settings.gemini_key_cooldown,
+                    thinking_level=settings.gemini_thinking_level,
+                    provider_id="ollama",
+                    label="Ollama (AI cục bộ)",
+                    kind="local",
+                )
+            return OllamaProvider(settings.ollama_base_url, settings.ollama_model, http, enabled=settings.ollama_enabled)
+
         factories = {
             "gemini": lambda: GeminiProvider(
                 settings.gemini_api_keys or settings.gemini_api_key,
@@ -54,9 +112,9 @@ class ProviderRegistry:
                 cooldown_seconds=settings.gemini_key_cooldown,
                 thinking_level=settings.gemini_thinking_level,
             ),
-            "openai": lambda: OpenAIProvider(settings.openai_api_key, settings.openai_model, settings.openai_base_url, http, settings.openai_token_param),
-            "anthropic": lambda: AnthropicProvider(settings.anthropic_api_key, settings.anthropic_model, settings.anthropic_base_url, http),
-            "ollama": lambda: OllamaProvider(settings.ollama_base_url, settings.ollama_model, http, enabled=settings.ollama_enabled),
+            "openai": make_openai,
+            "anthropic": make_anthropic,
+            "ollama": make_ollama,
         }
         providers: list[Provider] = []
         seen = set()

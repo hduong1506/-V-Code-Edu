@@ -6,7 +6,7 @@ import { toast, copyText } from '../core/ui.js';
 import { appState, bus } from '../core/store.js';
 import { AI_MODES, modeById, localSystemPrompt } from '../services/ai-modes.js';
 import { streamChat, fetchProviders, prepareLocalMessages, AIError } from '../services/ai-client.js';
-import { isWebGPUAvailable, onLocalStatus, streamLocal, localStatus, loadLocalModel, wasDownloaded, localModelShortName } from '../services/local-ai.js';
+import { isWebGPUAvailable, onLocalStatus, streamLocal, localStatus, loadLocalModel, wasDownloaded, localModelShortName, LOCAL_SPEED_LEVELS, getLocalSpeedLevel, setLocalSpeedLevel, speedLevelById } from '../services/local-ai.js';
 import { createConversation, getConversation, saveConversation, deriveTitle } from '../services/conversations.js';
 
 const PROVIDER_KEY = 'vc-ai-provider';
@@ -65,9 +65,29 @@ export function createChat(container, opts = {}) {
   // ---------- header ----------
   const modeSelect = h('select', { class: 'select select--sm chat-select', 'aria-label': 'Chế độ trợ lý' }, AI_MODES.map((m) => h('option', { value: m.id }, m.label)));
   const providerSelect = h('select', { class: 'select select--sm chat-select', 'aria-label': 'Nguồn AI' });
+  const speedSelect = h('select', { class: 'select select--sm chat-select', 'aria-label': 'Mức độ tốc độ AI ngoại tuyến' },
+    LOCAL_SPEED_LEVELS.map((l) => h('option', { value: l.id, title: l.hint }, l.label)));
+  speedSelect.value = getLocalSpeedLevel();
+  const speedField = h('label', { class: 'chat-field', hidden: true, title: 'Chọn tốc độ AI trên trình duyệt' }, icon('zap'), speedSelect);
   modeSelect.value = mode;
   const statusEl = h('span', { class: 'chat-status', role: 'status' });
   const modeLabel = h('span', { class: 'chat-title__mode' });
+
+  function syncSpeedVisibility() {
+    const show = provider === 'browser' || (provider === 'auto' && (!appState.get().online || !appState.get().backend.reachable) && isWebGPUAvailable());
+    speedField.hidden = !show;
+    speedSelect.value = getLocalSpeedLevel();
+    speedSelect.title = speedLevelById(speedSelect.value).hint;
+  }
+
+  speedSelect.addEventListener('change', () => {
+    const lvl = setLocalSpeedLevel(speedSelect.value);
+    speedSelect.title = lvl.hint;
+    updateStatus();
+    if (provider === 'browser' && isWebGPUAvailable() && (localStatus().state === 'ready' || localStatus().state === 'idle')) {
+      loadLocalModel(lvl.id).catch((err) => toast(err.message, { type: 'error', duration: 7000 }));
+    }
+  });
 
   function syncProviderOptions() {
     const backend = appState.get().backend;
@@ -104,7 +124,8 @@ export function createChat(container, opts = {}) {
     compact ? null : h('div', { class: 'chat-title' }, mentorOrb('sm'), h('div', { class: 'chat-title__text' }, h('strong', null, 'V-Mentor'), modeLabel)),
     h('div', { class: 'chat-header__controls' },
       h('label', { class: 'chat-field' }, icon('wand'), modeSelect),
-      h('label', { class: 'chat-field' }, icon('cpu'), providerSelect)),
+      h('label', { class: 'chat-field' }, icon('cpu'), providerSelect),
+      speedField),
     statusEl,
   );
 
@@ -187,6 +208,7 @@ export function createChat(container, opts = {}) {
 
   // ---------- status (honest: which source will answer, and whether it is available) ----------
   function updateStatus() {
+    syncSpeedVisibility();
     const { online, backend } = appState.get();
     let text = '';
     let cls = '';
@@ -235,8 +257,18 @@ export function createChat(container, opts = {}) {
     if (!isWebGPUAvailable()) { toast('Trình duyệt này chưa hỗ trợ WebGPU nên không chạy được AI trên máy. Hãy dùng Chrome/Edge mới trên máy tính.', { type: 'warning', duration: 7000 }); return; }
     if (localStatus().state === 'ready' || localStatus().state === 'loading') return;
     const downloaded = await wasDownloaded();
-    toast(downloaded ? 'Đang nạp mô hình AI đã tải trên máy…' : 'Lần đầu dùng sẽ tải mô hình (~0,4–1 GB) và lưu lại để dùng offline.', { duration: 6000 });
-    loadLocalModel().catch((err) => toast(err.message, { type: 'error', duration: 8000 }));
+    const lvl = speedLevelById(getLocalSpeedLevel());
+    toast(downloaded ? `Đang nạp ${lvl.fullLabel}…` : `Đang tải ${lvl.fullLabel} một lần để dùng offline.`, { duration: 5000 });
+    loadLocalModel(lvl.id).catch((err) => toast(err.message, { type: 'error', duration: 8000 }));
+  }
+
+  // Silent background warmup if the user already has browser AI selected and cached.
+  if (provider === 'browser' && isWebGPUAvailable()) {
+    wasDownloaded().then((ok) => {
+      if (ok && !signal.aborted && localStatus().state === 'idle') {
+        loadLocalModel(getLocalSpeedLevel()).catch(() => {});
+      }
+    }).catch(() => {});
   }
 
   // ---------- mode ----------
@@ -374,12 +406,13 @@ export function createChat(container, opts = {}) {
     const useBrowser = provider === 'browser' || autoBrowserReady;
     try {
       if (useBrowser) {
+        const lvl = speedLevelById(getLocalSpeedLevel());
         assistantMsg.provider = 'browser';
-        assistantMsg.model = localModelShortName() || undefined;
+        assistantMsg.model = localModelShortName() || lvl.short;
         paint();
-        const system = localSystemPrompt(mode, context);
+        const system = localSystemPrompt(mode, context, { compact: lvl.compactPrompt });
         for await (const chunk of streamLocal({ messages: prepareLocalMessages(history), system, signal: myStream.signal })) {
-          if (!assistantMsg.model) assistantMsg.model = localModelShortName() || undefined;
+          assistantMsg.model = localModelShortName() || lvl.short;
           assistantMsg.content += chunk;
           paint();
         }
