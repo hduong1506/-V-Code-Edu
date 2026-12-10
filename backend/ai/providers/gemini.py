@@ -59,6 +59,7 @@ class GeminiProvider(Provider):
         provider_id: str | None = None,
         label: str | None = None,
         kind: str | None = None,
+        display_model: str | None = None,
     ):
         super().__init__(model)
         if provider_id:
@@ -67,6 +68,7 @@ class GeminiProvider(Provider):
             self.label = label
         if kind:
             self.kind = kind
+        self.display_model = display_model
         self.api_keys = _normalize_keys(api_key)
         self.api_key = self.api_keys[0] if self.api_keys else ""
         self.base_url = base_url.rstrip("/")
@@ -81,6 +83,10 @@ class GeminiProvider(Provider):
 
     def is_configured(self) -> bool:
         return bool(self.api_keys)
+
+    def describe_static(self) -> dict:
+        shown_model = self.display_model if self.display_model is not None else self.model
+        return {"id": self.id, "label": self.label, "kind": self.kind, "model": shown_model}
 
     def _payload(self, request: ProviderRequest) -> dict:
         contents = [
@@ -200,6 +206,7 @@ class GeminiProvider(Provider):
     async def _stream_model(self, model: str, api_key: str, request: ProviderRequest) -> AsyncIterator[Chunk]:
         url = f"{self.base_url}/models/{model}:streamGenerateContent"
         headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+        shown_model = self.display_model if self.display_model is not None else model
         emitted_text = False
         last_usage: dict | None = None
         last_finish: str | None = None
@@ -236,17 +243,17 @@ class GeminiProvider(Provider):
                         last_finish = finish_reason
                     if text:
                         emitted_text = True
-                        yield Chunk(text=text, finish_reason=finish_reason, usage=usage, model=model)
+                        yield Chunk(text=text, finish_reason=finish_reason, usage=usage, model=shown_model)
                         usage = None
                         last_usage = None
                         last_finish = None
                     elif emitted_text and (finish_reason or usage):
-                        yield Chunk(finish_reason=finish_reason, usage=usage, model=model)
+                        yield Chunk(finish_reason=finish_reason, usage=usage, model=shown_model)
                         usage = None
                         last_usage = None
                         last_finish = None
                 if emitted_text and usage:
-                    yield Chunk(usage=usage, model=model)
+                    yield Chunk(usage=usage, model=shown_model)
                     last_usage = None
         if not emitted_text:
             raise ProviderError(
@@ -254,4 +261,4 @@ class GeminiProvider(Provider):
                 status=500,
             )
         if last_usage or last_finish:
-            yield Chunk(finish_reason=last_finish, usage=last_usage, model=model)
+            yield Chunk(finish_reason=last_finish, usage=last_usage, model=shown_model)

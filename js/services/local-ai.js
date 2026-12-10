@@ -185,23 +185,42 @@ async function hasShaderF16() {
 }
 
 async function createFastEngine(webllm, targetId, contextWindow, onProgress) {
-  const engineCfg = { initProgressCallback: onProgress };
   const chatOpts = { context_window_size: contextWindow };
 
   // Prefer running WebLLM in a dedicated module Worker so GPU/tokenization never lags the UI.
+  // Guarded with a 4s first-progress watchdog so a stalled module Worker in PWA scope never hangs at 0%.
   if (typeof Worker !== 'undefined' && typeof webllm.CreateWebWorkerMLCEngine === 'function') {
     let w = null;
+    let sawProgress = false;
+    let watchdog = null;
     try {
       w = new Worker(new URL('./local-ai-worker.js', import.meta.url), { type: 'module' });
-      const eng = await webllm.CreateWebWorkerMLCEngine(w, targetId, engineCfg, chatOpts);
+      const guardedCfg = {
+        initProgressCallback: (p) => {
+          sawProgress = true;
+          clearTimeout(watchdog);
+          onProgress(p);
+        },
+      };
+      const eng = await Promise.race([
+        webllm.CreateWebWorkerMLCEngine(w, targetId, guardedCfg, chatOpts),
+        new Promise((_, reject) => {
+          watchdog = setTimeout(() => {
+            if (!sawProgress) reject(new Error('worker_start_timeout'));
+          }, 4000);
+        }),
+      ]);
+      clearTimeout(watchdog);
       worker = w;
       return eng;
     } catch {
+      clearTimeout(watchdog);
       try { w?.terminate(); } catch { /* noop */ }
     }
   }
 
   // Fallback to main-thread engine (still with compact KV cache).
+  const engineCfg = { initProgressCallback: onProgress };
   try {
     return await webllm.CreateMLCEngine(targetId, engineCfg, chatOpts);
   } catch {

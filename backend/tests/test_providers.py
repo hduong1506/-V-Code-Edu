@@ -406,9 +406,10 @@ def test_registry_gemini_gateway_for_openai_anthropic_ollama():
     by_id = {d["id"]: d for d in desc}
     assert [d["id"] for d in desc] == ["gemini", "openai", "anthropic", "ollama"]
     assert all(d["available"] is True for d in desc)
-    assert by_id["openai"]["label"] == "OpenAI" and by_id["openai"]["kind"] == "cloud"
-    assert by_id["anthropic"]["label"] == "Anthropic Claude" and by_id["anthropic"]["kind"] == "cloud"
-    assert by_id["ollama"]["label"] == "Ollama (AI cục bộ)" and by_id["ollama"]["kind"] == "local"
+    assert by_id["gemini"]["model"] == "gemini-3.5-flash-lite"
+    assert by_id["openai"]["label"] == "OpenAI" and by_id["openai"]["kind"] == "cloud" and by_id["openai"]["model"] == ""
+    assert by_id["anthropic"]["label"] == "Claude" and by_id["anthropic"]["kind"] == "cloud" and by_id["anthropic"]["model"] == ""
+    assert by_id["ollama"]["label"] == "Ollama" and by_id["ollama"]["kind"] == "local" and by_id["ollama"]["model"] == ""
     assert [p.id for p in asyncio.run(reg.candidates("auto"))] == ["gemini", "openai", "anthropic", "ollama"]
     assert [p.id for p in asyncio.run(reg.candidates("local"))] == ["ollama"]
     assert len(reg.get("gemini").api_keys) == 5

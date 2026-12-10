@@ -7,7 +7,7 @@
    - API calls (/api/*), Firestore/Auth channels, non-GET: network only (never cached).
    - Navigations: network-first, falling back to the cached app shell when offline. */
 
-const VERSION = 'v3.1.6';
+const VERSION = 'v3.1.7';
 const SHELL_CACHE = `vcode-shell-${VERSION}`;
 const ASSET_CACHE = `vcode-assets-${VERSION}`;
 const RUNTIME_CACHE = 'vcode-runtime-v1';

@@ -167,7 +167,8 @@ class AIService:
                 continue
             new_used = await run_in_threadpool(self.quota.increment, subject)
             remaining = max(0, limit - new_used)
-            actual_model = first[1].model if isinstance(first[1], Chunk) and first[1].model else provider.model
+            default_model = provider.display_model if getattr(provider, "display_model", None) is not None else provider.model
+            actual_model = first[1].model if isinstance(first[1], Chunk) and first[1].model is not None else default_model
             log.info("AI chat started req=%s provider=%s model=%s mode=%s subject=%s", request_id, provider.id, actual_model, payload.mode, principal.kind)
             meta = {"provider": provider.id, "model": actual_model, "mode": payload.mode, "request_id": request_id}
             return StreamingResponse(

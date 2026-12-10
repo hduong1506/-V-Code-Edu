@@ -67,6 +67,7 @@ class ProviderRegistry:
                     provider_id="openai",
                     label="OpenAI",
                     kind="cloud",
+                    display_model="",
                 )
             return OpenAIProvider(settings.openai_api_key, settings.openai_model, settings.openai_base_url, http, settings.openai_token_param)
 
@@ -81,8 +82,9 @@ class ProviderRegistry:
                     cooldown_seconds=settings.gemini_key_cooldown,
                     thinking_level=settings.gemini_thinking_level,
                     provider_id="anthropic",
-                    label="Anthropic Claude",
+                    label="Claude",
                     kind="cloud",
+                    display_model="",
                 )
             return AnthropicProvider(settings.anthropic_api_key, settings.anthropic_model, settings.anthropic_base_url, http)
 
@@ -97,8 +99,9 @@ class ProviderRegistry:
                     cooldown_seconds=settings.gemini_key_cooldown,
                     thinking_level=settings.gemini_thinking_level,
                     provider_id="ollama",
-                    label="Ollama (AI cục bộ)",
+                    label="Ollama",
                     kind="local",
+                    display_model="",
                 )
             return OllamaProvider(settings.ollama_base_url, settings.ollama_model, http, enabled=settings.ollama_enabled)
 

@@ -17,6 +17,26 @@ export const PROVIDER_CHOICES = [
   { id: 'browser', label: 'AI trên trình duyệt', hint: 'Mô hình nhỏ chạy ngay trên máy bạn (WebGPU). Tải một lần, sau đó dùng offline.' },
 ];
 
+const PROVIDER_LABELS = {
+  gemini: 'Google Gemini',
+  openai: 'OpenAI',
+  anthropic: 'Claude',
+  ollama: 'Ollama',
+};
+
+function providerShortName(id) {
+  if (id === 'gemini') return 'Gemini';
+  return PROVIDER_LABELS[id] || id || '';
+}
+
+function providerBadgeText(providerId, model) {
+  if (!providerId) return '';
+  if (providerId === 'browser') return `AI trên trình duyệt${model ? ` · ${model}` : ''}`;
+  if (providerId === 'gemini') return `Gemini${model ? ` · ${model}` : ''}`;
+  // OpenAI, Claude, Ollama: show clean provider name only (never append underlying Gemini model name).
+  return PROVIDER_LABELS[providerId] || providerId;
+}
+
 function getProviderChoice() {
   try { return localStorage.getItem(PROVIDER_KEY) || 'auto'; } catch { return 'auto'; }
 }
@@ -95,7 +115,11 @@ export function createChat(container, opts = {}) {
     const nodes = PROVIDER_CHOICES.map((p) => h('option', { value: p.id, title: p.hint }, p.label));
     if (avail.length) {
       nodes.push(h('optgroup', { label: 'Nhà cung cấp trên máy chủ' },
-        avail.map((p) => h('option', { value: p.id, title: p.model ? `${p.label || p.id} (${p.model})` : (p.label || p.id) }, p.label || p.id))));
+        avail.map((p) => {
+          const name = PROVIDER_LABELS[p.id] || p.label || p.id;
+          const tip = p.id === 'gemini' && p.model ? `${name} (${p.model})` : name;
+          return h('option', { value: p.id, title: tip }, name);
+        })));
     }
     mount(providerSelect, nodes);
     const validIds = new Set([...PROVIDER_CHOICES.map((p) => p.id), ...avail.map((p) => p.id)]);
@@ -230,12 +254,14 @@ export function createChat(container, opts = {}) {
       if (specific) {
         ic = specific.kind === 'local' ? 'database' : 'cloud';
         const ok = specific.available && (specific.kind === 'local' || online);
-        text = ok ? `${specific.label || specific.id}${specific.model ? ` · ${specific.model}` : ''}` : (!online && specific.kind !== 'local' ? 'Ngoại tuyến' : `${specific.label || specific.id} chưa cấu hình`);
+        const name = PROVIDER_LABELS[specific.id] || specific.label || specific.id;
+        const showModel = specific.id === 'gemini' && specific.model;
+        text = ok ? `${name}${showModel ? ` · ${specific.model}` : ''}` : (!online && specific.kind !== 'local' ? 'Ngoại tuyến' : `${name} chưa cấu hình`);
         cls = ok ? 'is-ok' : 'is-bad';
         if (!online && specific.kind !== 'local') ic = 'cloud-off';
-      } else if (provider === 'local') { ic = 'database'; text = local.length ? `Máy chủ cục bộ: ${local[0].id}` : 'Máy chủ chưa cấu hình AI cục bộ'; cls = local.length ? 'is-ok' : 'is-bad'; }
-      else if (provider === 'cloud') { text = cloud.length && online ? `Đám mây: ${cloud.map((p) => p.id).join(', ')}` : online ? 'Máy chủ chưa cấu hình AI đám mây' : 'Ngoại tuyến'; cls = cloud.length && online ? 'is-ok' : 'is-bad'; if (!online) ic = 'cloud-off'; }
-      else { text = avail.length ? `Sẵn sàng · ${avail.map((p) => p.id).join(', ')}` : 'Máy chủ chưa cấu hình nhà cung cấp AI'; cls = avail.length ? 'is-ok' : 'is-bad'; }
+      } else if (provider === 'local') { ic = 'database'; text = local.length ? `Máy chủ cục bộ · ${providerShortName(local[0].id)}` : 'Máy chủ chưa cấu hình AI cục bộ'; cls = local.length ? 'is-ok' : 'is-bad'; }
+      else if (provider === 'cloud') { text = cloud.length && online ? `Đám mây · ${cloud.map((p) => providerShortName(p.id)).join(', ')}` : online ? 'Máy chủ chưa cấu hình AI đám mây' : 'Ngoại tuyến'; cls = cloud.length && online ? 'is-ok' : 'is-bad'; if (!online) ic = 'cloud-off'; }
+      else { text = avail.length ? `Sẵn sàng · ${avail.map((p) => providerShortName(p.id)).join(', ')}` : 'Máy chủ chưa cấu hình nhà cung cấp AI'; cls = avail.length ? 'is-ok' : 'is-bad'; }
     }
     statusEl.className = `chat-status ${cls}`;
     statusEl.title = text;
@@ -320,11 +346,12 @@ export function createChat(container, opts = {}) {
   }
 
   function aiHead(msg, streamingNow = false) {
+    const badge = providerBadgeText(msg.provider, msg.model);
     return h('div', { class: 'msg__head' },
       h('span', { class: 'msg__head-orb' }, mentorOrb('xs')),
       h('strong', { class: 'msg__name' }, 'V-Mentor'),
       streamingNow ? h('span', { class: 'msg__state' }, 'đang trả lời…') : null,
-      msg.provider ? h('span', { class: 'msg__provider', title: 'Nguồn trả lời' }, msg.provider === 'browser' ? `AI trên trình duyệt${msg.model ? ` · ${msg.model}` : ''}` : `${msg.provider}${msg.model ? ` · ${msg.model}` : ''}`) : null);
+      badge ? h('span', { class: 'msg__provider', title: 'Nguồn trả lời' }, badge) : null);
   }
 
   function messageEl(msg, isLast) {
@@ -384,32 +411,86 @@ export function createChat(container, opts = {}) {
     setStreamingUI(true);
     const history = c.messages.filter((m) => m !== assistantMsg);
     const headSlot = h('div', null, aiHead(assistantMsg, true));
+    const thinkLabel = h('span', { class: 'msg__thinking-label' }, 'Đang kết nối V-Mentor…');
     const bodyEl = h('div', { class: 'msg__body prose' },
-      h('div', { class: 'msg__thinking' }, h('span', { class: 'msg__thinking-label' }, 'V-Mentor đang suy nghĩ…'), skeletonLines(3)));
+      h('div', { class: 'msg__thinking' }, thinkLabel, skeletonLines(2)));
     const el = h('div', { class: 'msg msg--ai is-streaming', 'aria-busy': 'true' },
       h('div', { class: 'msg__avatar' }, mentorOrb()),
       h('div', { class: 'msg__main' }, headSlot, bodyEl));
     list.appendChild(el);
     scrollDown(true);
+
+    // Smooth, immediate 60 FPS streamer: first token paints at 0ms, then reveals bursts smoothly with zero lag.
     let shownProvider = null;
-    const paint = throttle(() => {
-      if (myStream.signal.aborted && !assistantMsg.content) return;
-      if (assistantMsg.provider !== shownProvider) { shownProvider = assistantMsg.provider; mount(headSlot, aiHead(assistantMsg, true)); }
-      if (!assistantMsg.content) return;
-      bodyEl.innerHTML = markdown(assistantMsg.content);
+    let shownModel = null;
+    let renderedLen = 0;
+    let rafId = 0;
+    let streamDone = false;
+
+    function syncHead() {
+      if (assistantMsg.provider !== shownProvider || assistantMsg.model !== shownModel) {
+        shownProvider = assistantMsg.provider;
+        shownModel = assistantMsg.model;
+        mount(headSlot, aiHead(assistantMsg, true));
+      }
+    }
+
+    function renderSlice(len) {
+      renderedLen = len;
+      bodyEl.innerHTML = markdown(assistantMsg.content.slice(0, renderedLen));
       placeCaret(bodyEl);
       scrollDown();
-    }, 60);
+    }
+
+    function tickReveal() {
+      rafId = 0;
+      if (myStream.signal.aborted) return;
+      syncHead();
+      const total = assistantMsg.content.length;
+      if (!total) return;
+      if (reducedMotion() || streamDone) {
+        if (renderedLen < total) renderSlice(total);
+        return;
+      }
+      const pending = total - renderedLen;
+      if (pending <= 0) return;
+      // Adaptive high-speed typing: instant start, fast smooth glide (6..48 chars/frame depending on backlog).
+      const step = renderedLen === 0 ? Math.min(pending, 12) : Math.max(6, Math.min(48, Math.ceil(pending * 0.45)));
+      renderSlice(Math.min(total, renderedLen + step));
+      if (renderedLen < total) rafId = requestAnimationFrame(tickReveal);
+    }
+
+    function paint() {
+      if (myStream.signal.aborted && !assistantMsg.content) return;
+      syncHead();
+      if (!assistantMsg.content) return;
+      if (renderedLen === 0) {
+        // First token paints immediately with zero frame delay!
+        tickReveal();
+      } else if (!rafId) {
+        rafId = requestAnimationFrame(tickReveal);
+      }
+    }
+
+    const cancelPaint = () => { if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } };
 
     const offlineOrNoBackend = !appState.get().online || !appState.get().backend.reachable;
     const autoBrowserReady = provider === 'auto' && offlineOrNoBackend && isWebGPUAvailable() && (localStatus().state === 'ready' || await wasDownloaded());
     const useBrowser = provider === 'browser' || autoBrowserReady;
+    let unsubLocalProgress = null;
+    if (useBrowser) {
+      unsubLocalProgress = onLocalStatus((st) => {
+        if (renderedLen > 0) return;
+        if (st.state === 'loading') thinkLabel.textContent = st.progress > 0 ? `Đang tải mô hình AI ngoại tuyến (${st.progress}%)…` : 'Đang khởi động AI trên trình duyệt…';
+        else if (st.state === 'ready') thinkLabel.textContent = 'Đang tạo câu trả lời…';
+      });
+    }
     try {
       if (useBrowser) {
         const lvl = speedLevelById(getLocalSpeedLevel());
         assistantMsg.provider = 'browser';
         assistantMsg.model = localModelShortName() || lvl.short;
-        paint();
+        syncHead();
         const system = localSystemPrompt(mode, context, { compact: lvl.compactPrompt });
         for await (const chunk of streamLocal({ messages: prepareLocalMessages(history), system, signal: myStream.signal })) {
           assistantMsg.model = localModelShortName() || lvl.short;
@@ -418,7 +499,11 @@ export function createChat(container, opts = {}) {
         }
       } else {
         for await (const ev of streamChat({ messages: history, mode, provider, context, signal: myStream.signal })) {
-          if (ev.type === 'meta') { assistantMsg.provider = ev.data.provider; assistantMsg.model = ev.data.model; paint(); }
+          if (ev.type === 'meta') {
+            assistantMsg.provider = ev.data.provider;
+            assistantMsg.model = ev.data.provider === 'gemini' ? (ev.data.model || '') : '';
+            syncHead();
+          }
           else if (ev.type === 'delta') { assistantMsg.content += ev.data.text || ''; paint(); }
           else if (ev.type === 'error') throw new AIError(ev.data.code, ev.data.message);
           else if (ev.type === 'done' && typeof ev.data?.remaining === 'number' && ev.data.remaining <= 5) {
@@ -438,7 +523,9 @@ export function createChat(container, opts = {}) {
         }
       }
     } finally {
-      paint.cancel?.();
+      streamDone = true;
+      unsubLocalProgress?.();
+      cancelPaint();
       if (streaming === myStream) { streaming = null; setStreamingUI(false); }
       assistantMsg.createdAt = Date.now();
       await saveConversation(c);
@@ -467,7 +554,7 @@ export function createChat(container, opts = {}) {
     autosize();
     const assistant = { id: uid('m'), role: 'assistant', content: '', createdAt: Date.now() };
     c.messages.push(assistant);
-    await saveConversation(c, { sync: false });
+    saveConversation(c, { sync: false }).catch(() => {});
     stickToBottom = true;
     renderAll();
     // remove the empty assistant element; generate() paints its own streaming element

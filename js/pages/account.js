@@ -132,7 +132,7 @@ export default {
       const paintStatus = () => {
         const b = appState.get().backend;
         mount(status, h('div', { class: `callout ${b.reachable ? 'callout--success' : 'callout--warning'}` }, icon(b.reachable ? 'check-circle' : 'alert'),
-          h('div', null, b.reachable ? `Đã kết nối máy chủ${b.version ? ` (v${b.version})` : ''}. Nhà cung cấp AI khả dụng: ${(b.providers || []).filter((p) => p.available).map((p) => p.id).join(', ') || 'chưa có — quản trị viên cần cấu hình khóa API trên máy chủ'}.` : `Chưa kết nối được máy chủ tại ${getApiBase()}. AI đám mây sẽ không hoạt động cho tới khi máy chủ chạy.`)));
+          h('div', null, b.reachable ? `Đã kết nối máy chủ${b.version ? ` (v${b.version})` : ''}. Nhà cung cấp AI khả dụng: ${(b.providers || []).filter((p) => p.available).map((p) => p.label || p.id).join(', ') || 'chưa có — quản trị viên cần cấu hình khóa API trên máy chủ'}.` : `Chưa kết nối được máy chủ tại ${getApiBase()}. AI đám mây sẽ không hoạt động cho tới khi máy chủ chạy.`)));
       };
       paintStatus();
       appState.subscribe((s, p) => { if (s.backend !== p.backend) paintStatus(); }, { signal });
