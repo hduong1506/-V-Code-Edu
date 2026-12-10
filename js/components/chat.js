@@ -6,7 +6,7 @@ import { toast, copyText } from '../core/ui.js';
 import { appState, bus } from '../core/store.js';
 import { AI_MODES, modeById, localSystemPrompt } from '../services/ai-modes.js';
 import { streamChat, fetchProviders, prepareLocalMessages, AIError } from '../services/ai-client.js';
-import { isWebGPUAvailable, onLocalStatus, streamLocal, localStatus, loadLocalModel, wasDownloaded } from '../services/local-ai.js';
+import { isWebGPUAvailable, onLocalStatus, streamLocal, localStatus, loadLocalModel, wasDownloaded, localModelShortName } from '../services/local-ai.js';
 import { createConversation, getConversation, saveConversation, deriveTitle } from '../services/conversations.js';
 
 const PROVIDER_KEY = 'vc-ai-provider';
@@ -194,7 +194,7 @@ export function createChat(container, opts = {}) {
     if (provider === 'browser') {
       const st = localStatus();
       ic = 'monitor';
-      text = !isWebGPUAvailable() ? 'Trình duyệt không hỗ trợ WebGPU' : st.state === 'ready' ? 'AI trên trình duyệt: sẵn sàng (offline)' : st.state === 'loading' ? `Đang tải mô hình ${st.progress}%` : 'AI trên trình duyệt (chưa tải)';
+      text = !isWebGPUAvailable() ? 'Trình duyệt không hỗ trợ WebGPU' : st.state === 'ready' ? `AI trên trình duyệt: ${localModelShortName(st.model) || 'sẵn sàng'} (offline)` : st.state === 'loading' ? `Đang tải mô hình ${st.progress}%` : 'AI trên trình duyệt (chưa tải)';
       cls = st.state === 'ready' ? 'is-ok' : st.state === 'error' || !isWebGPUAvailable() ? 'is-bad' : 'is-warn';
     } else if (!backend.reachable) {
       ic = 'cloud-off';
@@ -292,7 +292,7 @@ export function createChat(container, opts = {}) {
       h('span', { class: 'msg__head-orb' }, mentorOrb('xs')),
       h('strong', { class: 'msg__name' }, 'V-Mentor'),
       streamingNow ? h('span', { class: 'msg__state' }, 'đang trả lời…') : null,
-      msg.provider ? h('span', { class: 'msg__provider', title: 'Nguồn trả lời' }, msg.provider === 'browser' ? 'AI trên trình duyệt' : `${msg.provider}${msg.model ? ` · ${msg.model}` : ''}`) : null);
+      msg.provider ? h('span', { class: 'msg__provider', title: 'Nguồn trả lời' }, msg.provider === 'browser' ? `AI trên trình duyệt${msg.model ? ` · ${msg.model}` : ''}` : `${msg.provider}${msg.model ? ` · ${msg.model}` : ''}`) : null);
   }
 
   function messageEl(msg, isLast) {
@@ -369,13 +369,17 @@ export function createChat(container, opts = {}) {
       scrollDown();
     }, 60);
 
-    const useBrowser = provider === 'browser' || (provider === 'auto' && !appState.get().backend.reachable && localStatus().state === 'ready');
+    const offlineOrNoBackend = !appState.get().online || !appState.get().backend.reachable;
+    const autoBrowserReady = provider === 'auto' && offlineOrNoBackend && isWebGPUAvailable() && (localStatus().state === 'ready' || await wasDownloaded());
+    const useBrowser = provider === 'browser' || autoBrowserReady;
     try {
       if (useBrowser) {
         assistantMsg.provider = 'browser';
+        assistantMsg.model = localModelShortName() || undefined;
         paint();
         const system = localSystemPrompt(mode, context);
         for await (const chunk of streamLocal({ messages: prepareLocalMessages(history), system, signal: myStream.signal })) {
+          if (!assistantMsg.model) assistantMsg.model = localModelShortName() || undefined;
           assistantMsg.content += chunk;
           paint();
         }

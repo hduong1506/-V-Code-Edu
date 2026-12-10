@@ -11,7 +11,7 @@ import { firestore, changePassword, resetPassword, logout, hasPasswordProvider }
 import { firebaseErrorMessage } from '../services/firebase.js';
 import { getProgress, totalXp } from '../services/progress.js';
 import { idb } from '../core/idb.js';
-import { isWebGPUAvailable, onLocalStatus, loadLocalModel } from '../services/local-ai.js';
+import { isWebGPUAvailable, onLocalStatus, loadLocalModel, LOCAL_MODEL_PRESETS, getPreferredLocalModel, setPreferredLocalModel, localModelShortName } from '../services/local-ai.js';
 import { warmup } from '../runtime/runner.js';
 
 const TABS = [
@@ -137,11 +137,49 @@ export default {
       paintStatus();
       appState.subscribe((s, p) => { if (s.backend !== p.backend) paintStatus(); }, { signal });
       const localBox = h('div');
-      const offLocal = onLocalStatus((st) => mount(localBox, h('div', { class: 'stack stack--sm' },
-        h('p', { class: 'muted', style: 'font-size:var(--fs-sm)' }, isWebGPUAvailable() ? 'Trình duyệt hỗ trợ WebGPU — có thể chạy một mô hình AI nhỏ ngay trên máy, dùng được khi không có Internet (sau khi tải lần đầu, khoảng 0,4–1 GB).' : 'Trình duyệt này chưa hỗ trợ WebGPU nên không chạy được AI trên máy. Hãy dùng Chrome hoặc Edge bản mới trên máy tính.'),
-        st.state === 'loading' ? h('div', { class: 'progress' }, h('span', { style: { width: `${st.progress}%` } })) : null,
-        st.text ? h('p', { class: 'field__hint' }, st.text) : null,
-        isWebGPUAvailable() && st.state !== 'ready' && st.state !== 'loading' ? h('div', null, h('button', { class: 'btn btn--ai', type: 'button', onClick: () => loadLocalModel().catch((e) => toast(e.message, { type: 'error' })) }, icon('download'), 'Tải AI trên trình duyệt')) : null)));
+      let selectedLocalId = LOCAL_MODEL_PRESETS[0].id;
+      const modelSelect = h('select', { class: 'select select--sm', 'aria-label': 'Chọn mô hình AI ngoại tuyến' },
+        LOCAL_MODEL_PRESETS.map((m) => h('option', { value: m.id, title: m.hint }, m.label)));
+      modelSelect.value = selectedLocalId;
+      getPreferredLocalModel().then((id) => {
+        if (signal.aborted) return;
+        const match = LOCAL_MODEL_PRESETS.find((m) => m.id === id || m.fallbackF32 === id);
+        selectedLocalId = match ? match.id : LOCAL_MODEL_PRESETS[0].id;
+        modelSelect.value = selectedLocalId;
+        paintLocalBox(lastLocalStatus);
+      }).catch(() => {});
+      let lastLocalStatus = { state: 'idle', progress: 0, text: '', model: null };
+      const paintLocalBox = (st) => {
+        lastLocalStatus = st;
+        const activePreset = LOCAL_MODEL_PRESETS.find((m) => m.id === st.model || m.fallbackF32 === st.model);
+        const needSwitch = st.state === 'ready' && activePreset && activePreset.id !== selectedLocalId;
+        const alreadyActive = st.state === 'ready' && !needSwitch;
+        const selectedMeta = LOCAL_MODEL_PRESETS.find((m) => m.id === selectedLocalId);
+        mount(localBox, h('div', { class: 'stack stack--sm' },
+          h('p', { class: 'muted', style: 'font-size:var(--fs-sm)' }, isWebGPUAvailable()
+            ? 'Trình duyệt hỗ trợ WebGPU — chạy mô hình AI ngay trên máy khi mất Internet. Chọn bản 0.5B để trả lời nhanh nhất (~2–4 giây).'
+            : 'Trình duyệt này chưa hỗ trợ WebGPU nên không chạy được AI trên máy. Hãy dùng Chrome hoặc Edge bản mới trên máy tính.'),
+          isWebGPUAvailable() ? h('div', { class: 'cluster cluster--sm' },
+            modelSelect,
+            st.state !== 'loading' ? h('button', {
+              class: `btn ${alreadyActive ? 'btn--ghost' : 'btn--ai'} btn--sm`,
+              type: 'button',
+              disabled: alreadyActive,
+              onClick: async () => {
+                await setPreferredLocalModel(selectedLocalId);
+                loadLocalModel(selectedLocalId).catch((e) => toast(e.message, { type: 'error' }));
+              },
+            }, icon(alreadyActive ? 'check-circle' : 'download'), alreadyActive ? `Đang dùng ${localModelShortName(st.model)}` : (needSwitch ? 'Chuyển sang mô hình này' : 'Tải & kích hoạt')) : null) : null,
+          selectedMeta && isWebGPUAvailable() ? h('p', { class: 'field__hint' }, selectedMeta.hint) : null,
+          st.state === 'loading' ? h('div', { class: 'progress' }, h('span', { style: { width: `${st.progress}%` } })) : null,
+          st.text ? h('p', { class: 'field__hint' }, st.text) : null));
+      };
+      modelSelect.addEventListener('change', () => {
+        selectedLocalId = modelSelect.value;
+        setPreferredLocalModel(selectedLocalId).catch(() => {});
+        paintLocalBox(lastLocalStatus);
+      });
+      const offLocal = onLocalStatus(paintLocalBox);
       signal.addEventListener('abort', offLocal);
       return [
         section('Giao diện', 'Áp dụng cho toàn bộ nền tảng, kể cả trình soạn thảo, trợ lý AI và Lăng kính thuật toán.', themeSeg),

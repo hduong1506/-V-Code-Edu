@@ -19,22 +19,22 @@ export const AI_MODES = [
 
 export const modeById = (id) => AI_MODES.find((m) => m.id === id) || AI_MODES[0];
 
-const COMMON = 'Bạn là V-Mentor, trợ lý học tập của nền tảng V-Code Edu dành cho học sinh Việt Nam. Trả lời bằng tiếng Việt, ngắn gọn, thân thiện, chính xác; dùng Markdown, khối mã có ghi ngôn ngữ. Nếu không chắc chắn, hãy nói rõ.';
+const COMMON = 'Bạn là V-Mentor (trợ lý lập trình V-Code Edu). LUÔN trả lời bằng tiếng Việt thật ngắn gọn, dễ hiểu, đúng trọng tâm.';
 
 const LOCAL_PROMPTS = {
-  tutor: 'Hãy dạy theo phương pháp gợi mở: đặt câu hỏi, gợi ý từng bước, không đưa ngay lời giải hoàn chỉnh cho bài tập.',
-  debugger: 'Hãy giải thích lỗi bằng lời dễ hiểu, chỉ ra dòng có vấn đề, nguyên nhân và cách sửa.',
-  reviewer: 'Hãy review code: điểm tốt, vấn đề (đúng sai, đặt tên, cấu trúc, độ phức tạp) và đề xuất cải thiện cụ thể.',
-  algorithm: 'Hãy giải thích thuật toán: ý tưởng, các bước, ví dụ chạy tay, độ phức tạp thời gian/bộ nhớ.',
-  learning: 'Hãy giúp lập kế hoạch học tập, tóm tắt kiến thức và tạo câu hỏi ôn tập.',
-  project: 'Hãy giúp chia nhỏ dự án thành các bước, đề xuất cấu trúc và công nghệ phù hợp với học sinh.',
-  knowledge: 'Hãy trả lời câu hỏi kiến thức công nghệ một cách dễ hiểu, có ví dụ thực tế.',
+  tutor: 'Gợi mở từng bước, không giải hộ trọn bài.',
+  debugger: 'Nêu ngắn nguyên nhân lỗi và cách sửa.',
+  reviewer: 'Nêu ngắn điểm tốt, lỗi cần sửa và gợi ý cải thiện.',
+  algorithm: 'Giải thích ngắn ý tưởng, các bước và độ phức tạp.',
+  learning: 'Tóm tắt hoặc lập kế hoạch học ngắn gọn.',
+  project: 'Chia dự án thành các bước nhỏ dễ làm.',
+  knowledge: 'Trả lời kiến thức công nghệ ngắn gọn kèm 1 ví dụ.',
 };
 
 export function localSystemPrompt(modeId, context) {
   let p = `${COMMON} ${LOCAL_PROMPTS[modeId] || LOCAL_PROMPTS.tutor}`;
-  if (context?.code) p += `\n\nMã nguồn của học sinh (${context.language || 'code'}):\n\`\`\`${context.language || ''}\n${String(context.code).slice(0, 6000)}\n\`\`\``;
-  if (context?.error) p += `\n\nThông báo lỗi:\n${String(context.error).slice(0, 2000)}`;
-  if (context?.lesson) p += `\n\nBài đang học: ${String(context.lesson).slice(0, 1500)}`;
+  if (context?.code) p += `\n\nCode (${context.language || 'code'}):\n\`\`\`${context.language || ''}\n${String(context.code).slice(0, 2000)}\n\`\`\``;
+  if (context?.error) p += `\n\nLỗi:\n${String(context.error).slice(0, 800)}`;
+  if (context?.lesson) p += `\n\nBài học: ${String(context.lesson).slice(0, 500)}`;
   return p;
 }
